@@ -1,8 +1,8 @@
 """Helper for tests/fusion-lab-add.test.js: builds an added tail and added wings (no install) and prints what the Lab helper says about them.
 Prints {"skip": true} when the private disc models are absent. The throw-away builds are deleted at the end."""
 import contextlib, io, json, os, shutil, sys
-HOME = os.path.expanduser("~")
-sys.path.insert(0, HOME + "/dw3-fusion/tools"); sys.path.insert(0, HOME + "/dw2003-play-integration/tools")
+HERE = os.path.dirname(os.path.abspath(__file__)); GAME = os.path.dirname(HERE)
+sys.path.insert(0, GAME + "/tools/fusion"); sys.path.insert(0, GAME + "/tools")
 import fuse
 need = ("m020ange", "m026skul", "m005grey", "m007aird")
 if not all(os.path.exists(fuse.MODELS + "/%s/anim.json" % m) for m in need):

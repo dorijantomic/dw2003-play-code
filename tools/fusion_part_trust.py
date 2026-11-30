@@ -8,7 +8,7 @@ A part of a model is TRUSTED when fuse.py agrees with both: the count equals the
 shares bones with a bodies.json chain of the SAME kind, and every bodies.json chain of that kind was found.
 Otherwise it is DOUBTFUL, with the reasons in plain words.
 
-  python3 ~/dw2003-play-integration/tools/fusion_part_trust.py        (a minute or two)
+  python3 tools/fusion_part_trust.py        (a minute or two)
 
 File layout: {"models": {id: {kind: {"trusted": bool, "reasons": [..], "cands": [{"index", "spec", "trusted", "reasons"}]}}}}
 The candidate index/spec are the same as /api/candidates (fuse.analyse units, highest first).
@@ -16,14 +16,17 @@ The candidate index/spec are the same as /api/candidates (fuse.analyse units, hi
 import os, sys, json, time
 
 HOME = os.path.expanduser("~")
-sys.path.insert(0, HOME + "/dw3-fusion/tools")
+HERE = os.path.dirname(os.path.abspath(__file__))             # this repo's tools/
+GAME_ROOT = os.path.dirname(HERE)                             # the game repo root
+FUS = os.environ.get("DW3_FUSION_DIR") or HOME + "/dw3-fusion"   # private data: part marks, caches; the engine code lives in tools/fusion
+sys.path.insert(0, os.path.join(HERE, "fusion"))
 import fuse  # noqa: E402
 import body_roles  # noqa: E402  (B094: bodies.json with the arm and leg chains the right way round)
 
-OUT = HOME + "/dw3-fusion/part_trust.json"
+OUT = FUS + "/part_trust.json"
 BODIES = HOME + "/dw3-knowledge/bodies.json"
 ANATOMY = HOME + "/scratch-research/anatomy/anatomy.json"
-MODELS = HOME + "/dw2003-play-integration/web/assets/battle/models"
+MODELS = GAME_ROOT + "/web/assets/battle/models"
 KINDS = ("arms", "legs", "head", "tail", "wings")
 LIMBS = ("arms", "legs", "wings", "tail")
 NOUN = {"arms": "arms", "legs": "legs", "wings": "wings", "tail": "a tail"}

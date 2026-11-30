@@ -11,7 +11,8 @@ test("withSize: automatic has no size key, a size is clamped to the page range, 
   assert.equal("size" in withSize(piece("m238snai", 1.5), null), false);
   assert.equal("size" in piece("m238snai", 1), false);
   assert.equal(piece("m238snai", 9).size, SIZE_MAX);
-  assert.equal(piece("m238snai", 0.1).size, SIZE_MIN);
+  assert.equal(piece("m238snai", 0.01).size, SIZE_MIN);
+  assert.equal(piece("m238snai", 0.05).size, 0.05);
   assert.equal(piece("m238snai", 1.234).size, 1.23);
 });
 

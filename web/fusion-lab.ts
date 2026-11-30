@@ -1,4 +1,4 @@
-// Fusion Lab (dev page). Talks to tools/fusion_lab_server.py on localhost:8791, which runs ~/dw3-fusion/tools/fuse.py.
+// Fusion Lab (dev page). Talks to tools/fusion_lab_server.py on localhost:8791, which runs tools/fusion/fuse.py.
 // A body with nine clickable pieces: the torso Digimon gives the skeleton and every move; each other piece can come from any Digimon.
 // An empty piece keeps the torso Digimon's own. The pure rules are in fusion-lab-logic.ts and fusion-lab-pieces.ts.
 import type {

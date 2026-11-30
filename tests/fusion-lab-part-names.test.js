@@ -5,12 +5,11 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { partWordOf, familyName } from "../web/fusion-lab-colour-names.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const hasLab = existsSync(join(homedir(), "dw3-fusion", "tools", "fuse.py")) && existsSync(join(root, "web", "assets", "battle", "models", "m136tusk", "anim.json"));
+const hasLab = existsSync(join(root, "tools", "fusion", "fuse.py")) && existsSync(join(root, "web", "assets", "battle", "models", "m136tusk", "anim.json"));
 
 test("a family sitting mostly on bones of one part word takes that word", () => {
   const names = { 3: "Horn", 4: "Horn", 5: "Hand" };

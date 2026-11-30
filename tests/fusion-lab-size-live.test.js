@@ -1,5 +1,5 @@
 // Fusion Lab LIVE size: the piece sizes applied in the viewer to a model built at the automatic size must match a model really built at those sizes.
-// Needs two private builds (skipped when absent):  cd ~/dw3-fusion/tools; A="--base m176tdbl --part arms --donor m387pirt --donor-chain 1,2,3;5,6 --base-chain 2,3,4;11,12,13"
+// Needs two private builds (skipped when absent):  cd tools/fusion; A="--base m176tdbl --part arms --donor m387pirt --donor-chain 1,2,3;5,6 --base-chain 2,3,4;11,12,13"
 //   L="--part legs --donor m245infr --donor-chain 1,2,3;18,19,20 --base-chain 5,6,7;8,9,10";  fuse.py $A $L --out m899s1;  fuse.py $A --size 1.6 $L --size 0.7 --out m899s2
 import { test } from "node:test";
 import assert from "node:assert/strict";

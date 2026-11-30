@@ -47,7 +47,8 @@ import tempfile
 import time
 
 HOME = os.path.expanduser("~")
-ROOT = HOME + "/dw2003-play-integration"
+HERE = os.path.dirname(os.path.abspath(__file__))       # this repo's tools/
+ROOT = os.path.dirname(HERE)                            # the game repo root
 GAME = ROOT + "/web/assets"
 DATA = GAME + "/data"
 MODELS = GAME + "/battle/models"
@@ -548,9 +549,9 @@ BODIES_FILE = HOME + "/dw3-knowledge/bodies.json"
 
 
 def bodies_record(folder):
-    """The bodies.json record of a model with its arm and leg chains the right way round (B094: ~/dw3-fusion/tools/body_roles.py decides by the game
+    """The bodies.json record of a model with its arm and leg chains the right way round (B094: tools/fusion/body_roles.py decides by the game
     rest pose; bodies.json swaps them on 18 models), or None when bodies.json does not know the model."""
-    if FUS + "/tools" not in sys.path: sys.path.insert(0, FUS + "/tools")
+    if ROOT + "/tools/fusion" not in sys.path: sys.path.insert(0, ROOT + "/tools/fusion")
     import body_roles   # noqa: E402
     return body_roles.record(folder)
 OVERRIDE_FILE = FUS + "/part_overrides.json"        # pieces marked by hand (Lab "mark a piece"): {model: {"arms-left": [bones], ...}}
@@ -599,8 +600,8 @@ def body_parts(rec):
 
 def analysed_parts(folder):
     """The same list for a model bodies.json does not know (a built fusion, an unscanned model): what fuse.py finds on it."""
-    sys.path.insert(0, FUS + "/tools")
-    import fuse         # noqa: E402  (the Lab's own builder; ~/dw3-fusion/tools)
+    sys.path.insert(0, ROOT + "/tools/fusion")
+    import fuse         # noqa: E402  (the Lab's own builder; tools/fusion)
     a = fuse.analyse(fuse.load_model(folder))
     out = []
     for kind in KINDS:

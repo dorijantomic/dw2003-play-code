@@ -2,9 +2,9 @@
 """Fusion Lab helper server (dev only, localhost only, port 8791).
 
 The page web/fusion-lab.html cannot run python, so it talks to this small server, which runs
-~/dw3-fusion/tools/fuse.py and keeps ~/dw3-fusion/favorites.json.
+tools/fusion/fuse.py and keeps $DW3_FUSION_DIR/favorites.json (default ~/dw3-fusion, private).
 
-  python3 ~/dw2003-play-integration/tools/fusion_lab_server.py [port]
+  python3 tools/fusion_lab_server.py [port]
 
 API (JSON, CORS only for localhost pages):
   GET  /api/models                       names + ids + rookie flag, earlier fusions
@@ -50,13 +50,14 @@ import os, sys, re, json, time, threading, subprocess, hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-HOME = os.path.expanduser("~")
-FUS = HOME + "/dw3-fusion"
-TOOLS = FUS + "/tools"
-GAME = HOME + "/dw2003-play-integration/web/assets"
+HERE = os.path.dirname(os.path.abspath(__file__))                  # this repo's tools/
+GAME_ROOT = os.path.dirname(HERE)                                  # the game repo root
+FUS = os.environ.get("DW3_FUSION_DIR") or os.path.expanduser("~/dw3-fusion")   # private data only: recipes, variations, thumbs, caches
+TOOLS = os.path.join(HERE, "fusion")                               # the Fusion Lab engine code (fuse.py, body_roles.py, fuse_colour.py, ...)
+GAME = GAME_ROOT + "/web/assets"
 MODELS = GAME + "/battle/models"
 FAV = FUS + "/favorites.json"
-PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8791
+PORT = int(sys.argv[1]) if __name__ == "__main__" and len(sys.argv) > 1 else 8791
 KINDS = ("arms", "legs", "head", "tail", "wings")
 PAIRED = ("arms", "legs", "wings")
 SIDES = ("left", "right")
@@ -70,9 +71,9 @@ OVLOCK = threading.Lock()        # part_overrides.json writes
 
 sys.path.insert(0, TOOLS)
 import fuse                       # noqa: E402  (the real fuse.py, imported for candidate listing)
-import body_roles                 # noqa: E402  (B094: bodies.json with the arm and leg chains the right way round; ~/dw3-fusion/tools)
-import fuse_colour as fcol        # noqa: E402  (colour families of a piece, colour variations; ~/dw3-fusion/tools)
-sys.path.insert(0, HOME + "/dw2003-play-integration/tools")
+import body_roles                 # noqa: E402  (B094: bodies.json with the arm and leg chains the right way round; tools/fusion)
+import fuse_colour as fcol        # noqa: E402  (colour families of a piece, colour variations; tools/fusion)
+sys.path.insert(0, HERE)
 import fusion_battle as fb        # noqa: E402  (battle data + boss file; tools/fusion_battle.py)
 import fusion_theme as ft         # noqa: E402  (boss themes: real Digimon groups, resistances, moves; tools/fusion_theme.py)
 import fusion_part_trust as fpt   # noqa: E402  (bodies.json chains, overlap rule; tools/fusion_part_trust.py)
@@ -161,7 +162,7 @@ def trust_of(model, kind):
     return {"trusted": False, "cands": [], "reasons": ["no trust data for this model (built fusions and unscanned models have none; run tools/fusion_part_trust.py)"]}
 
 
-BODIES = HOME + "/dw3-knowledge/bodies.json"
+BODIES = os.path.expanduser("~/dw3-knowledge/bodies.json")
 
 
 def bodies_chains(model):
@@ -358,7 +359,7 @@ def add_op_args(o):
     size = o.get("size")
     if size is not None:
         if isinstance(size, bool) or not isinstance(size, (int, float)): raise ValueError("size must be a number (1 = automatic), got %r" % (size,))
-        if not (0.25 <= size <= 4.0): raise ValueError("size must be between 0.25 and 4 (the page offers 0.5 to 2), got %s" % size)
+        if not (0.05 <= size <= 4.0): raise ValueError("size must be between 0.05 and 4 (the page offers 5 to 200 percent), got %s" % size)
         if abs(size - 1.0) > 1e-9: args += ["--size", repr(float(size))]
     return args
 
@@ -392,7 +393,7 @@ def build_args(body):
             size = o.get("size")
             if size is not None:
                 if isinstance(size, bool) or not isinstance(size, (int, float)): raise ValueError("size must be a number (1 = automatic), got %r" % (size,))
-                if not (0.25 <= size <= 4.0): raise ValueError("size must be between 0.25 and 4 (the page offers 0.5 to 2), got %s" % size)
+                if not (0.05 <= size <= 4.0): raise ValueError("size must be between 0.05 and 4 (the page offers 5 to 200 percent), got %s" % size)
             # swaps that touch or overlap are fine: fuse.py builds the later one on the earlier one's grafted bones (nested swaps)
             if own:
                 args += ["--part", "piece", "--base-bones", ",".join(map(str, lists[0])), "--size", repr(float(size))]
@@ -409,7 +410,7 @@ def build_args(body):
         size = o.get("size")
         if size is not None:
             if isinstance(size, bool) or not isinstance(size, (int, float)): raise ValueError("size must be a number (1 = automatic), got %r" % (size,))
-            if not (0.25 <= size <= 4.0): raise ValueError("size must be between 0.25 and 4 (the page offers 0.5 to 2), got %s" % size)
+            if not (0.05 <= size <= 4.0): raise ValueError("size must be between 0.05 and 4 (the page offers 5 to 200 percent), got %s" % size)
         if (side or dside) and kind not in PAIRED: raise ValueError("%s has no left and right: no side for it" % kind)
         if dside and not side: raise ValueError("donor_side needs side")
         got = taken.setdefault(kind, set()); mine = {side} if side else set(SIDES)
@@ -440,7 +441,7 @@ def api_build(body):
     args += ["--out", out, "--install"]
     t0 = time.time()
     with LOCK:
-        r = subprocess.run([sys.executable, FUS + "/tools/fuse.py"] + args, capture_output=True, text=True, timeout=900)
+        r = subprocess.run([sys.executable, TOOLS + "/fuse.py"] + args, capture_output=True, text=True, timeout=900)
     text = (r.stdout or "") + (("\n" + r.stderr) if r.stderr.strip() else "")
     ok = r.returncode == 0 and os.path.exists(MODELS + "/%s/anim.json" % out)
     res = {"ok": ok, "rc": r.returncode, "model": out if ok else None, "output": text, "seconds": round(time.time() - t0, 1),
@@ -461,7 +462,7 @@ def api_check(body):
     if not is_fusion(model): raise ValueError("%r is not a built fusion" % model)
     t0 = time.time()
     with LOCK:
-        r = subprocess.run([sys.executable, FUS + "/tools/fuse.py", "--out", model, "--check-only"], capture_output=True, text=True, timeout=900)
+        r = subprocess.run([sys.executable, TOOLS + "/fuse.py", "--out", model, "--check-only"], capture_output=True, text=True, timeout=900)
     text = (r.stdout or "") + (("\n" + r.stderr) if r.stderr.strip() else "")
     ok = r.returncode == 0
     res = {"ok": ok, "model": model, "output": text, "seconds": round(time.time() - t0, 1), "summary": plain_summary(text) if ok else []}
@@ -708,7 +709,7 @@ def api_fav_delete(body):
     return {"ok": True, "favorites": favs}
 
 
-ANATOMY = HOME + "/scratch-research/anatomy/anatomy.json"      # research data, read at run time only, never copied into a repo
+ANATOMY = os.path.expanduser("~/scratch-research/anatomy/anatomy.json")      # research data, read at run time only, never copied into a repo
 PART_WORDS = {
     "arms": ("arm", "hand", "fist", "claw", "pincer", "blade", "sword", "tentacle", "punch", "sickle", "cannon", "gun", "shield", "finger", "palm"),
     "legs": ("leg", "foot", "feet", "kick", "hoof", "paw", "stomp"),
@@ -979,7 +980,7 @@ GALLERY_KINDS = ("head", "arms", "legs", "wings", "tail")
 ROLE_KINDS = {"horn": ("Horn",), "mane": ("Mane",), "cape": ("Cape",), "shell": ("Shell",), "hand": ("Hand",), "foot": ("Foot", "Toe"), "shoulder": ("Shoulder",),
               "neck": ("Neck",), "jaw": ("Jaw",), "tentacle": ("Tentacle",), "ornament": ("Ornament",), "weapon": ("Weapon",)}
 NOT_A_WEAPON_WORD = ("Thigh", "Shin", "Foot", "Toe", "Wing", "Tail", "Head", "Jaw", "Neck")      # part words (PART_WORD) a measured prop may not sit on
-ARM_DATA = HOME +"/dw2003-play-integration/web/fight/digimon-anatomy/arm-data.ts"
+ARM_DATA = GAME_ROOT + "/web/fight/digimon-anatomy/arm-data.ts"
 _ARM_ROW = re.compile(r'^\s*"(m[0-9]{3}[a-z0-9_]+)":(\{.*\}),?\s*$')
 SIDE_BAND = 0.03          # a part whose middle is nearer the body's middle than this share of the body height has no side
 

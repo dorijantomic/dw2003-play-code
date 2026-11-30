@@ -24,8 +24,8 @@ export interface PieceChoice {
   add?: boolean;
 }
 
-/** the smallest and largest size the page offers (fuse.py takes 0.25 to 4) */
-export const SIZE_MIN = 0.5;
+/** the smallest and largest size the page offers (fuse.py takes 0.05 to 4) */
+export const SIZE_MIN = 0.05;
 export const SIZE_MAX = 2;
 
 /** the same choice with a size (null = automatic: the key is removed; a size of 1 is automatic too) */

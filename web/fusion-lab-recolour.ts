@@ -1,4 +1,4 @@
-// Fusion Lab: LIVE colour. Pure maths, no page code. The same colour change as ~/dw3-fusion/tools/fuse_colour.py make_transform + recolour_image
+// Fusion Lab: LIVE colour. Pure maths, no page code. The same colour change as tools/fusion/fuse_colour.py make_transform + recolour_image
 // (a family's mean goes to the new colour, every shade keeps its luminance share, hue offset and saturation ratio), done on the sheet pixels in
 // the page, so a colour picker recolours the 3D view at once. The helper only sends the sheet, the texel masks and the colour families once
 // (GET /api/colourlive); a saved variation is still written by the helper, with the same maths.
