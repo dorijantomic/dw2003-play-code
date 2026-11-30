@@ -4,6 +4,8 @@
 import { countByKind, shownCards, thumbPath } from "./fusion-lab-gallery.js";
 import type { BasePart, GalleryCard, GalleryReply, KindChip, PartGeom, SortMode } from "./fusion-lab-gallery.js";
 import { PartRenderer } from "./fusion-lab-gallery-render.js";
+import { BodyChips } from "./fusion-lab-bodychips.js";
+import type { BodyIndex } from "./fusion-lab-bodygroups.js";
 
 export interface GalleryDeps {
   /** the helper's address, e.g. http://localhost:8791 */
@@ -50,6 +52,8 @@ export class FusionGallery {
   private readonly search = need("galSearch", HTMLInputElement);
   private readonly sort = need("galSort", HTMLSelectElement);
   private readonly byName = need("galByName", HTMLButtonElement);
+  private readonly bodyHost = need("galBody", HTMLDivElement);
+  private readonly body = new BodyChips(this.bodyHost, () => { this.paint(); });
   private readonly note = need("galNote", HTMLDivElement);
   private readonly grid = need("galGrid", HTMLDivElement);
   private readonly prevPic = need("galPrevPic", HTMLDivElement);
@@ -83,6 +87,9 @@ export class FusionGallery {
     this.sort.onchange = () => { this.paint(); };
   }
 
+  /** which body kind each Digimon is (the helper's /api/bodyfacts); without it the kind buttons stay hidden */
+  setBodyIndex(index: BodyIndex): void { this.body.setIndex(index); this.bodyHost.hidden = index.size === 0; }
+
   private finish(r: GalleryResult): void { const d = this.done; this.done = null; if (d) d(r); }
 
   private sortMode(): SortMode { return this.sort.value === "name" ? "name" : "fit"; }
@@ -93,6 +100,7 @@ export class FusionGallery {
     this.req = req; this.kind = req.kind; this.lists.clear(); this.baseParts.clear(); this.opened = performance.now();
     this.title.textContent = req.title;
     this.search.value = "";
+    this.body.reset();
     this.chips.hidden = req.chipSet.length === 0;
     this.byName.hidden = req.bones.length > 0;          // the swap window has no Digimon search behind it
     this.buildChips();
@@ -154,12 +162,15 @@ export class FusionGallery {
     if (!list) return;
     this.watch?.disconnect();
     this.grid.textContent = ""; this.slots = []; this.queue = [];
-    const cards = shownCards(list, this.search.value, this.sortMode(), this.deps.nameOf);
+    const named = shownCards(list, this.search.value, this.sortMode(), this.deps.nameOf);
+    this.body.count(named.map((c) => c.model));
+    const cards = named.filter((c) => this.body.accepts(c.model));
     const counts = countByKind(list);
     const typed = this.search.value.trim();
+    const narrowed = typed !== "" || this.body.value !== "all";
     this.note.textContent = cards.length
-      ? (typed ? cards.length + " of " + (counts[this.kind] ?? list.length) : String(cards.length)) + " parts. Click one to use it."
-      : (typed ? "No part matches \"" + typed + "\"." : "No Digimon has a part of this kind.");
+      ? (narrowed ? cards.length + " of " + (counts[this.kind] ?? list.length) : String(cards.length)) + " parts. Click one to use it."
+      : (typed ? "No part matches \"" + typed + "\"." : narrowed ? "No part of this kind of Digimon." : "No Digimon has a part of this kind.");
     this.watch = new IntersectionObserver((entries) => {
       for (const e of entries) {
         const slot = this.slots.find((s) => s.button === e.target);

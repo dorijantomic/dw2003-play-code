@@ -88,22 +88,32 @@ export class FusionNotify {
     }
   }
 
-  /** start an action: says the working words at once and holds the buttons busy; null when this key is already running */
+  /** start an action: says the working words at once and holds the buttons busy; null when this key is already running.
+   *  B104: a wait never looks frozen: once a second the working words get the seconds so far ("Saving variation 'Fire'... 7 s"); a newer message of another action is left alone. */
   begin(key: string, working: string, buttons: readonly BusyButton[] = []): ActionHandle | null {
     if (this.running.has(key)) return null;
     this.running.add(key);
     this.hold(buttons);
     this.say("working", working);
-    let over = false;
+    let over = false, base = working, shown = working;
+    const t0 = Date.now();
+    const timer = setInterval(() => {
+      if (this.last.kind !== "working" || this.last.text !== shown) return;
+      shown = base + " " + Math.floor((Date.now() - t0) / 1000) + " s";
+      this.say("working", shown);
+    }, 1000);
+    const handle: unknown = timer;                                              // node (the tests) gives an object with unref: a forgotten action must not keep the process alive
+    if (typeof handle === "object" && handle !== null && "unref" in handle && typeof handle.unref === "function") handle.unref();
     const end = (kind: NoteKind, text: string | null): void => {
       if (over) return;
       over = true;
+      clearInterval(timer);
       this.running.delete(key);
       this.release(buttons);
       if (text !== null) this.say(kind, text);
     };
     return {
-      update: (text) => { if (!over) this.say("working", text); },
+      update: (text) => { if (!over) { base = text; shown = text; this.say("working", text); } },
       ok: (text) => { end("ok", text); },
       fail: (text) => { end("error", text); },
       finish: () => { end("info", null); },

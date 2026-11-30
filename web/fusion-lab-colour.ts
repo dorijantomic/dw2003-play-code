@@ -3,22 +3,29 @@
 // a copy of the model whose shades follow the new colour, shading kept. The model's own texture is never changed.
 // The helper keeps the variations (~/dw3-fusion/variations, private) and installs each one as the model folder "<model>_<name>".
 import type {
-  FusionColourGroup, FusionColourLiveReply, FusionColourPiece, FusionColourReply, FusionSkeleton, FusionVariation, FusionVariationBody, FusionVariationListReply, FusionVariationReply,
+  FusionColourGroup, FusionColourLiveReply, FusionColourPiece, FusionColourReply, FusionColourUnit, FusionSkeleton, FusionVariation, FusionVariationBody, FusionVariationListReply, FusionVariationReply,
 } from "./types/fusion-lab.js";
 import { PIECES } from "./fusion-lab-pieces.js";
 import { LiveColour, matchGroup } from "./fusion-lab-recolour.js";
 import { CONTRAST_MIN } from "./fusion-lab-palette.js";
-import { PALETTE_ROLES, ROLE_WORD, assignRoles, linkedFamilies, recolourRole, roleColoursOf, roleLabel, suggestWhole } from "./fusion-lab-palette-whole.js";
-import type { PaletteRole, RoleOf } from "./fusion-lab-palette-whole.js";
+import { PALETTE_ROLES, ROLE_WORD, applyRoles, assignRoles, linkedFamilies, recolourRole, roleColoursOf, roleLabel, suggestWhole } from "./fusion-lab-palette-whole.js";
+import type { PaletteRole, RoleColours, RoleOf } from "./fusion-lab-palette-whole.js";
+import { planUnitPaints } from "./fusion-lab-palette-units.js";
+import type { PaletteUnit } from "./fusion-lab-palette-units.js";
 import { FamilyNamer, cardName, colourWord, faceTexels, familyName } from "./fusion-lab-colour-names.js";
 import type { BoneFace, FamilyMeasure, Neighbour, Vec3 } from "./fusion-lab-colour-names.js";
 import { reasonOf } from "./fusion-lab-notify.js";
 import type { ActionHandle, FusionNotify, NoteKind } from "./fusion-lab-notify.js";
 import { paletteIdOf } from "./fusion-lab-theme.js";
-import type { Palette, PaletteGroup, PaletteTouch, Suggestions } from "./fusion-lab-palette.js";
+import type { Palette, PaletteGroup, PaletteTouch, Suggestions, UnitPaint } from "./fusion-lab-palette.js";
 import { applyCarry, carryColours, hexCode, parseHex } from "./fusion-lab-copy.js";
 import type { ColourChange, Rgb } from "./fusion-lab-copy.js";
 import { shownColour, texelOf } from "./fusion-lab-pick.js";
+import { flatSelections, groupUnits, onlyUnit, pieceOfId, sameSelection, selectionPath, stepSelection, unitKeys, widen } from "./fusion-lab-units.js";
+import type { Selection, UnitGroup } from "./fusion-lab-units.js";
+import { buildColourIo } from "./fusion-lab-colour-io.js";
+import { WHOLE_PIECE } from "./fusion-lab-colour-text.js";
+import type { FusionColourIoHost, KnownFamily, MatchedColour } from "./types/fusion-lab-colour-text.js";
 
 /** what the 3D window (model-viewer.html) offers the Lab: the model object it shows, and a swap of its sheet pixels (and, once, its face UVs) */
 export interface ViewerHandle {
@@ -95,6 +102,8 @@ interface Pick {
   roleOf: RoleOf | null;
   where: string | null;
   name: string;
+  /** a family of one paint UNIT (a bone of the piece or an island of its mesh): the unit's words ("Hand"); null = a family of a whole piece */
+  part: string | null;
 }
 
 interface Card { pid: string; acc: HTMLElement; head: HTMLButtonElement; title: HTMLElement; count: HTMLElement; sw: HTMLElement; body: HTMLElement; }
@@ -184,6 +193,17 @@ export class FusionColour {
   private measured = 0;
   /** "piece|family id" -> the families it touches on the sheet (from the last load), the contrast the Eyes and Claws rules look at */
   private touching = new Map<string, Neighbour[]>();
+  /** the paint units (a bone of a piece that has mesh, or a horn / spike / claw island), the piece-by-piece list of them, the families of the units on show or touched, and the selection */
+  private units: FusionColourUnit[] = [];
+  private unitGroups: UnitGroup[] = [];
+  private unitPicks: Pick[] = [];
+  /** the unit families the user set by hand (a palette colour box that changes keeps them as they are) */
+  private readonly unitByHand = new Set<Pick>();
+  private readonly unitRows = new Map<string, HTMLElement>();
+  private selection: Selection | null = null;
+  private readonly partsBox = el("div", "parts");
+  private readonly treeBox = el("div", "unittree");
+  private readonly selBox = el("div", "selbox");
 
   constructor(deps: FusionColourDeps) {
     this.d = deps;
@@ -198,6 +218,9 @@ export class FusionColour {
     const pal = fold("colPalFold", "Palettes", true);
     this.palBadge = pal.badge;
     this.initPalettes(pal.inner);
+    const parts = el("div", "sec");
+    this.partsBox.append(this.treeBox, this.selBox);
+    parts.append(el("h3", undefined, "Parts"), this.partsBox);
     const pieces = el("div", "sec");
     pieces.append(el("h3", undefined, "Pieces"), this.piecesBox);
     this.nameIn.type = "text"; this.nameIn.placeholder = "Variation name"; this.nameIn.maxLength = 40; this.nameIn.setAttribute("aria-label", "Variation name");
@@ -209,7 +232,7 @@ export class FusionColour {
     row.append(this.nameIn, this.applyBtn);
     vars.inner.append(row, this.varsBox);
     this.dropNote.hidden = true;
-    this.d.root.append(head, pal.box, pieces, this.dropNote, vars.box, this.status);
+    this.d.root.append(head, buildColourIo(this.ioHost(), this.notify), pal.box, parts, pieces, this.dropNote, vars.box, this.status);
     this.paintSuggest();
   }
 
@@ -317,6 +340,7 @@ export class FusionColour {
     const pieces = new Set<string>();
     for (const [i, to] of res.targets) { const p = this.picks[i]; if (p) { this.setInput(p, to); pieces.add(p.piece); } }
     const n = res.targets.size;
+    this.replanUnits(w, res.rc);
     this.paintRoles();
     if (from && document.activeElement === from) { /* the field keeps what the user types */ } else if (from) from.value = hexCode(c);
     const word = ROLE_WORD[role].toLowerCase();
@@ -365,6 +389,8 @@ export class FusionColour {
     if (!pal) return;
     this.sel = i;
     this.picks.forEach((p, k) => { const t = pal.targets[k]; this.setInput(p, t ? [t[0] ?? 0, t[1] ?? 0, t[2] ?? 0] : rgbOf(hex(p.group.mean))); });
+    this.unitByHand.clear();
+    this.paintUnits(pal.units ?? []);
     for (const c of this.roleCtl.values()) c.note.textContent = "";
     const r = pal.roles;
     this.link = r && this.whole ? { cols: { main: [...r.main], second: [...r.second], accent: [...r.accent] }, detached: new Set(), turns: r.turns !== false } : null;
@@ -452,6 +478,7 @@ export class FusionColour {
       roleColours.forEach(([name, c], k) => { const b = el("i"); if (c) b.style.background = hex(c); b.style.flexGrow = name === "accent" ? "1" : "2"; b.title = name + (c ? " " + hex(c) : ""); strip.appendChild(b); dots[PALETTE_ROLES[k] ?? "main"] = b; });
       card.append(strip, el("span", undefined, pal.name));
       card.title = pal.name + (pal.kind === "theme" ? " (theme)" : pal.id.startsWith("own-") ? " (one piece's own colours on the whole Digimon)" : " (colour wheel)") + ". Main skin, second colour, accent: the same on every piece. Main skin of all pieces within " + (pal.mainSpread ?? 0).toFixed(3) + " (OKLab). Closest two roles: " + pal.minDelta.toFixed(3) + " apart (wanted at least " + CONTRAST_MIN + "). Touching colours keep " + Math.round(pal.worstTouch * 100) + "% of their contrast" +
+        ((pal.units?.length ?? 0) > 0 ? "; " + (pal.units?.length ?? 0) + (pal.units?.length === 1 ? " part (hand, foot, horn, spike, claw, weapon) has a colour of its own" : " parts (hands, feet, horns, spikes, claws, weapons) have colours of their own") : "") +
         (pal.kept ? "; " + pal.kept + " colour " + (pal.kept === 1 ? "family keeps" : "families keep") + " its look (eyes, teeth, claws, metal, near-blacks)" : "") + ".";
       card.onclick = () => { this.choose(idx); card.focus(); };
       this.sugList.appendChild(card);
@@ -490,7 +517,36 @@ export class FusionColour {
       p.role.textContent = r ? roleLabel(r) : "";
     });
     this.sug = this.picks.length ? suggestWhole(groups, this.sugTouches, (pid) => this.shortName(pid), this.surface) : null;
+    const units = this.paletteUnits();
+    if (this.sug && units.length) for (const pal of this.sug.palettes) if (pal.roles) pal.units = planUnitPaints(units, groups, roles, pal.targets, roleColoursOf(pal.roles), pal.id);
     this.paintSuggest();
+  }
+
+  /** the paint units as the palette maths sees them (the palettes give some of them a colour of their own) */
+  private paletteUnits(): PaletteUnit[] {
+    return this.units.map((u) => ({
+      id: u.id, piece: u.piece, label: u.label, texels: u.texels,
+      groups: u.groups.map((g): PaletteGroup => ({ kind: g.kind, mean: g.mean, texels: g.texels, shades: g.shades, detail: g.detail === true, piece: u.id })),
+    }));
+  }
+
+  /** a palette colour box changed: the units that stand out from their piece follow (the ones the user set by hand stay) */
+  private replanUnits(w: { groups: PaletteGroup[]; roles: RoleOf[] }, rc: RoleColours): void {
+    const pal = this.current(), units = this.paletteUnits();
+    if (!pal || !units.length) return;
+    this.paintUnits(planUnitPaints(units, w.groups, w.roles, applyRoles(w.groups, w.roles, rc).targets, rc, pal.id), true);
+  }
+
+  /** put the colours a palette gives to units into the unit swatches (a unit it leaves alone goes back to its own colour, so the piece shows through) */
+  private paintUnits(paints: readonly UnitPaint[], keepHand = false): void {
+    const byId = new Map(paints.map((x) => [x.id, x]));
+    for (const x of paints) { const u = this.units.find((y) => y.id === x.id); if (u) this.unitFamilies(u); }
+    for (const p of this.unitPicks) {
+      if (keepHand && this.unitByHand.has(p)) continue;
+      const u = this.units.find((y) => y.id === p.piece), k = u ? u.groups.indexOf(p.group) : -1;
+      const t = byId.get(p.piece)?.targets[k] ?? null;
+      this.setInput(p, t ? [t[0] ?? 0, t[1] ?? 0, t[2] ?? 0] : rgbOf(hex(p.group.mean)));
+    }
   }
 
   // ---- reading the colours
@@ -499,6 +555,7 @@ export class FusionColour {
   async load(announce = false, button?: HTMLButtonElement): Promise<void> {
     const model = this.d.model();
     this.picks = []; this.piecesBox.textContent = ""; this.cards.clear(); this.sug = null; this.sel = -1; this.link = null; this.whole = null; this.sugTouches = []; this.paintSuggest();
+    this.units = []; this.unitGroups = []; this.unitPicks = []; this.unitByHand.clear(); this.unitRows.clear(); this.selection = null; this.paintParts();
     if (!model) { this.status.textContent = "Choose a torso first."; this.setEnabled(this.applyBtn, false); if (announce) this.notify.say("error", "Choose a torso first, then press Find colours."); return; }
     this.status.textContent = "Reading the colours of " + model + "...";
     const h = announce ? this.notify.begin("colours", "Reading the colours of " + model + "...", button ? [button] : []) : null;
@@ -508,7 +565,9 @@ export class FusionColour {
       this.model = model; this.variations = r.variations;
       this.status.textContent = model + ": " + r.colours + " colours on a " + r.sheet + " x " + r.sheet + " sheet.";
       this.surface = r.surface ?? null;
+      this.units = r.units ?? []; this.unitGroups = groupUnits(this.units);                     // before the palettes: some of them paint units
       this.paint(r.pieces);
+      this.paintParts();
       this.applyPending();
       this.paintVariations();
       this.liveData = null; this.liveIn = null;
@@ -627,7 +686,7 @@ export class FusionColour {
   }
 
   /** "Head - Tuskmon, Horn - accent, gold": the card and the family */
-  private fullName(p: Pick): string { return this.cardTitle(p.card) + ", " + p.name; }
+  private fullName(p: Pick): string { return this.cardTitle(p.card) + ", " + (p.part !== null ? p.part + ", " : "") + p.name; }
 
   /** measure where each family sits: the faces whose texels belong to it (helper: sheet and face UVs; skeleton: face positions) */
   private async measure(model: string): Promise<void> {
@@ -707,7 +766,7 @@ export class FusionColour {
 
   private labelOf(pid: string): string { return this.cardTitle(pid); }
 
-  private groupRow(piece: string, g: FusionColourGroup): HTMLDivElement {
+  private groupRow(piece: string, g: FusionColourGroup, into: Pick[] = this.picks, part: string | null = null): HTMLDivElement {
     const row = el("div", "fam");
     const strip = el("span", "shades");
     strip.setAttribute("aria-hidden", "true");
@@ -726,7 +785,7 @@ export class FusionColour {
     role.title = "The role this colour family has in the whole creature: a palette gives the same colour to the same role on every piece";
     const note = el("span", "small famnote");
     note.setAttribute("aria-live", "polite");
-    const pick: Pick = { piece, group: g, input, code, role, fam: row, nameEl, note, card: piece, roleOf: null, where: null, name: g.name };
+    const pick: Pick = { piece, group: g, input, code, role, fam: row, nameEl, note, card: part === null ? piece : pieceOfId(piece), roleOf: null, where: null, name: g.name, part };
     const left = (): void => { const said = this.manual(pick); if (said) this.say(pick, "info", this.fullName(pick) + " was changed by hand." + said); };
     input.oninput = () => { this.setInput(pick, rgbOf(input.value)); left(); };
     const typed = (): void => { const c = parseHex(code.value); if (c) { this.setInput(pick, c); left(); } };
@@ -765,7 +824,7 @@ export class FusionColour {
     const acts = el("span", "famacts");
     acts.append(code, copy, paste, drop, reset, note);
     row.append(strip, nameEl, role, input, count, acts);
-    this.picks.push(pick);
+    into.push(pick);
     return row;
   }
 
@@ -783,6 +842,7 @@ export class FusionColour {
 
   /** the user set the swatch of one family by hand: with a palette on show that family leaves the palette (the rest stays), else no palette is on show; the 3D view follows. Returns what to tell about the palette. */
   private manual(p: Pick): string {
+    if (p.part !== null) { this.unitByHand.add(p); this.changed(); this.showOriginalSoon(); return ""; }                // a family of one unit: it is not part of any palette (a palette's colour box leaves it alone)
     let said = "";
     if (this.link) said = this.detach(p);                                  // a palette is on show: only this family leaves it, the palette stays
     else this.deselect();
@@ -801,6 +861,7 @@ export class FusionColour {
     const v = await this.waitViewer();
     if (!v) { h.fail("The 3D view is not ready yet. Try the dropper again in a moment."); return; }
     this.dropper = { h, pick: p };
+    this.previewSoon();                                              // the selection's light goes out: the dropper reads the colours the view draws
     this.dropNote.hidden = false;
     this.dropNote.textContent = "";
     const cancel = el("button", "mini", "Cancel the dropper"); cancel.type = "button"; cancel.onclick = () => { this.cancelDropper(); };
@@ -809,6 +870,7 @@ export class FusionColour {
     v.pick((hit) => {
       this.dropNote.hidden = true;
       this.dropper = null;
+      this.previewSoon();
       if (!hit) { h.ok("Dropper cancelled. Nothing changed."); return; }
       if (!hit.colour) { h.fail("The 3D view could not read the colour there. Try another spot."); return; }
       const c = shownColour(hit.colour);
@@ -827,6 +889,7 @@ export class FusionColour {
     this.dropNote.hidden = true;
     const dr = this.dropper;
     this.dropper = null;
+    this.previewSoon();
     if (dr) dr.h.ok("Dropper cancelled. Nothing changed.");
   }
 
@@ -842,11 +905,14 @@ export class FusionColour {
   }
 
   private chosen(): { piece: string; from: number[]; to: Rgb }[] {
-    return this.picks.filter((p) => p.input.value.toLowerCase() !== hex(p.group.mean)).map((p) => ({ piece: p.piece, from: [...p.group.mean], to: rgbOf(p.input.value) }));
+    return [...this.picks, ...this.unitPicks].filter((p) => p.input.value.toLowerCase() !== hex(p.group.mean)).map((p) => ({ piece: p.piece, from: [...p.group.mean], to: rgbOf(p.input.value) }));
   }
 
   /** "Copy to the other side" is about to rebuild: remember the colour changes so the new model gets them (the target piece takes the source's) */
-  carryTo(src: string, dst: string): void { this.carry = carryColours(this.chosen(), src, dst); }
+  carryTo(src: string, dst: string): void {
+    const keys = unitKeys(this.units);                              // a part's change is named by its key: the rebuilt model has other bone numbers
+    this.carry = carryColours(this.chosen().map((c) => ({ ...c, piece: keys.get(c.piece) ?? c.piece })), src, dst);
+  }
 
   /** the rebuild did not happen: forget what was waiting */
   dropCarry(): void { this.carry = null; }
@@ -857,6 +923,11 @@ export class FusionColour {
     if (!c) return;
     const to = applyCarry(this.picks.map((p) => ({ piece: p.piece, mean: p.group.mean })), c);
     this.picks.forEach((p, i) => { const t = to[i]; if (t) this.setInput(p, t); });
+    // the parts: found again by their key (piece, word, bone or island, order), then their families by their mean
+    const keys = unitKeys(this.units);
+    for (const u of this.units) { const key = keys.get(u.id); if (key !== undefined && c.some((x) => x.piece === key)) this.unitFamilies(u); }
+    const ut = applyCarry(this.unitPicks.map((p) => ({ piece: keys.get(p.piece) ?? p.piece, mean: p.group.mean })), c);
+    this.unitPicks.forEach((p, i) => { const t = ut[i]; if (t) this.setInput(p, t); });
     this.sel = -1; this.link = null; this.markSuggest(false); this.changed(); this.previewSoon();
   }
 
@@ -870,6 +941,7 @@ export class FusionColour {
     if (!this.notify.isRunning("variation")) this.applyBtn.textContent = n ? "Make variation (" + n + (n === 1 ? " family" : " families") + " changed)" : "Make this variation";
     this.sugOrig.hidden = !(this.sel >= 0 || n > 0 || (this.model !== null && this.d.shown() !== this.model));
     for (const pid of this.cards.keys()) this.refreshCard(pid);
+    this.refreshParts();
   }
 
   /** make a variation of the colours the swatches hold and show it; `also` = the buttons held busy besides Make variation */
@@ -915,10 +987,138 @@ export class FusionColour {
     const h = this.notify.begin("original", "Showing the original colours...", [button]);
     if (!h) return;
     this.picks.forEach((p) => { this.setInput(p, rgbOf(hex(p.group.mean))); });
+    this.unitPicks.forEach((p) => { this.setInput(p, rgbOf(hex(p.group.mean))); });
     this.sel = -1; this.link = null; this.markSuggest(false); this.changed();
     this.setPending("The original colours are on show.", h);
     if (this.d.shown() !== model) this.d.show(model);
     this.previewSoon();
+  }
+
+  // ---- parts: the paint units (a bone of a piece, or a horn / spike / claw island) and the whole piece
+
+  private pieceName(pid: string): string { return this.cardTitle(pid); }
+
+  /** the id the 3D view lights: the selected unit or piece (nothing while the dropper waits: it reads the colours the view draws) */
+  private litId(): string | null { return this.selection && !this.dropper ? this.selection.id : null; }
+
+  private unitChanged(id: string): number {
+    return this.unitPicks.filter((p) => p.piece === id && p.input.value.toLowerCase() !== hex(p.group.mean)).length;
+  }
+
+  private paintParts(): void {
+    this.treeBox.textContent = "";
+    this.selBox.textContent = "";
+    const bone = this.units.filter((u) => u.island === 0).length, isl = this.units.length - bone;
+    if (!this.units.length) {
+      this.partsBox.hidden = true;
+      return;
+    }
+    this.partsBox.hidden = false;
+    this.treeBox.setAttribute("role", "tree");
+    this.treeBox.setAttribute("aria-label", "Parts of the Digimon: pieces and the bones and horns they are made of");
+    this.treeBox.append(el("div", "small", "Click a part of the 3D model, or choose one here (Up and Down keys move through the list). " + bone + " bones" + (isl ? " and " + isl + " horns, spikes and claws" : "") + ". Click the lit part again, or press Whole piece, to widen to the whole piece. A colour set on a part wins over the colour of its whole piece."));
+    const flat = flatSelections(this.unitGroups);
+    this.treeBox.onkeydown = (e) => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      e.preventDefault();
+      const to = stepSelection(flat, this.selection, e.key === "ArrowDown" ? 1 : -1);
+      if (to) { this.select(to, true); this.focusTree(to); }
+    };
+    for (const g of this.unitGroups) {
+      const box = el("div", "unitgroup");
+      box.setAttribute("role", "group");
+      box.append(this.treeButton({ kind: "piece", id: g.piece }, this.pieceName(g.piece), "piece"));
+      if (g.units.length > 1) for (const u of g.units) box.append(this.treeButton({ kind: "unit", id: u.id }, u.label, "unit"));
+      this.treeBox.append(box);
+    }
+    this.paintSelection();
+  }
+
+  private treeButton(sel: Selection, text: string, cls: string): HTMLButtonElement {
+    const b = el("button", "uitem " + cls, text);
+    b.type = "button";
+    b.dataset.sel = sel.kind + "|" + sel.id;
+    b.setAttribute("role", "treeitem");
+    b.onclick = () => { this.select(sameSelection(this.selection, sel) && sel.kind === "unit" ? widen(sel) : sel, true); };
+    return b;
+  }
+
+  private focusTree(sel: Selection): void {
+    const b = this.treeBox.querySelector<HTMLElement>('[data-sel="' + sel.kind + "|" + sel.id + '"]');
+    if (b) { b.focus(); if (typeof b.scrollIntoView === "function") b.scrollIntoView({ block: "nearest" }); }
+  }
+
+  /** the buttons of the list follow the selection and show which parts have colour changes of their own */
+  private refreshParts(): void {
+    this.treeBox.querySelectorAll<HTMLButtonElement>("button.uitem").forEach((b) => {
+      const [kind, ...rest] = (b.dataset.sel ?? "").split("|");
+      const id = rest.join("|");
+      const on = !!this.selection && this.selection.kind === kind && this.selection.id === id;
+      b.classList.toggle("on", on);
+      b.setAttribute("aria-selected", String(on));
+      const n = kind === "unit" ? this.unitChanged(id) : 0;
+      const base = b.dataset.label ?? (b.dataset.label = b.textContent ?? "");
+      b.textContent = n ? base + " (" + n + " changed)" : base;
+    });
+  }
+
+  /** the families of one unit, built when first needed and kept (a colour set on a part stays while another is selected) */
+  private unitFamilies(u: FusionColourUnit): HTMLElement {
+    let wrap = this.unitRows.get(u.id);
+    if (wrap) return wrap;
+    wrap = el("div", "unitfams");
+    if (u.shared > 0) wrap.appendChild(el("div", "small", "Shares " + u.shared + " of its " + u.texels + " texels with another part: a private copy is made when you recolour it."));
+    if (!u.groups.length) wrap.appendChild(el("div", "small", "No coloured texels."));
+    for (const g of u.groups) wrap.appendChild(this.groupRow(u.id, g, this.unitPicks, u.label));
+    this.unitRows.set(u.id, wrap);
+    return wrap;
+  }
+
+  private paintSelection(): void {
+    this.selBox.textContent = "";
+    const sel = this.selection;
+    if (!sel) { this.selBox.append(el("div", "small", "Nothing selected.")); this.refreshParts(); return; }
+    const head = el("div", "row");
+    head.append(el("b", "grow", selectionPath(sel, (pid) => this.pieceName(pid), this.units)));
+    const wider = widen(sel);
+    if (wider) {
+      const w = el("button", "mini", "Whole piece"); w.type = "button";
+      w.title = "Select the whole piece (every part of it)";
+      w.onclick = () => { this.select(wider, true); };
+      head.append(w);
+    }
+    const none = el("button", "mini", "Clear"); none.type = "button";
+    none.onclick = () => { this.select(null, true); };
+    head.append(none);
+    this.selBox.append(head);
+    if (sel.kind === "unit") {
+      const u = this.units.find((x) => x.id === sel.id);
+      if (u) this.selBox.append(this.unitFamilies(u));
+    } else {
+      this.selBox.append(el("div", "small", "The whole piece: its colours are in the piece's card below (a part's own colour wins over it)."));
+    }
+    this.refreshParts();
+  }
+
+  /** select a unit or a whole piece (null = nothing): the 3D view lights it, a piece opens its card */
+  private select(sel: Selection | null, say: boolean): void {
+    this.selection = sel;
+    if (sel && sel.kind === "piece") this.openCard(sel.id);
+    this.paintSelection();
+    if (this.d.shown() === this.model) this.previewSoon();
+    if (say) this.notify.say("ok", sel ? "Selected " + selectionPath(sel, (pid) => this.pieceName(pid), this.units) + ". The 3D view lights it." : "Nothing is selected now.");
+  }
+
+  /** a click on the 3D model hit face `face` of bone `bone`: select the unit it belongs to (an island by its faces, else the bone's own mesh); a piece that is one unit is selected as the piece. Returns the words of the selection, or null when the bone has no unit. */
+  selectAtBone(bone: number, face: number | null): string | null {
+    const mine = this.units.filter((u) => u.bone === bone);
+    if (!mine.length) return null;
+    const hit = mine.find((u) => u.island > 0 && face !== null && (u.faces ?? []).includes(face)) ?? mine.find((u) => u.island === 0) ?? mine[0];
+    if (!hit) return null;
+    const unit: Selection = { kind: "unit", id: hit.id };
+    const sel: Selection = onlyUnit(this.unitGroups, hit.piece) ? { kind: "piece", id: hit.piece } : sameSelection(this.selection, unit) ? { kind: "piece", id: hit.piece } : unit;
+    this.select(sel, false);
+    return selectionPath(sel, (pid) => this.pieceName(pid), this.units);
   }
 
   // ---- the 3D view
@@ -977,7 +1177,7 @@ export class FusionColour {
     const v = await this.waitViewer();
     if (!v) { this.failPending("The 3D view is not ready. Try again in a moment."); return false; }
     if (this.d.shown() !== model) return false;
-    if (this.liveIn !== v.model && !this.chosen().length) return true;   // this 3D window shows the original sheet and nothing is changed: nothing to do
+    if (this.liveIn !== v.model && !this.chosen().length && !this.selection) return true;   // this 3D window shows the original sheet and nothing is changed or selected: nothing to do
     const err = await this.ensureLive(model);
     if (err !== null) { this.failPending("Live colour is not available: " + err); return false; }
     const ld = this.liveData;
@@ -986,13 +1186,16 @@ export class FusionColour {
       if (!v.setSheet(ld.data.uvs, ld.sheet.pixels, ld.data.width, ld.data.height)) return false;
       this.liveIn = v.model;
     }
-    for (const p of this.picks) {
+    // order: the units that are back to their own colours (the piece shows through), then the pieces, then the units that are changed (a unit's colour wins over its piece's)
+    const isChanged = (p: Pick): boolean => p.input.value.toLowerCase() !== hex(p.group.mean);
+    const put = (p: Pick, colour: boolean): void => {
       const live = matchGroup(ld.sheet.groupsOf(p.piece), p.group.mean);
-      if (!live) continue;
-      const changed = p.input.value.toLowerCase() !== hex(p.group.mean);
-      ld.sheet.set(p.piece, live.id, changed ? rgbOf(p.input.value) : null);
-    }
-    v.setSheet(null, ld.sheet.pixels, ld.data.width, ld.data.height);
+      if (live) ld.sheet.set(p.piece, live.id, colour ? rgbOf(p.input.value) : null);
+    };
+    for (const p of this.unitPicks) if (!isChanged(p)) put(p, false);
+    for (const p of this.picks) put(p, isChanged(p));
+    for (const p of this.unitPicks) if (isChanged(p)) put(p, true);
+    v.setSheet(null, ld.sheet.view(this.litId()), ld.data.width, ld.data.height);
     return true;
   }
 
@@ -1024,13 +1227,64 @@ export class FusionColour {
       if (!ctx) throw new Error("no 2d canvas");
       ctx.drawImage(bmp, 0, 0);
       const px = ctx.getImageData(0, 0, data.width, data.height).data;
-      const sheet = new LiveColour(px, data.width, data.height, data.pieces, (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
+      const sheet = new LiveColour(px, data.width, data.height, data.pieces, (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), data.units ?? {});
       this.liveData = { model, data, sheet };
       this.liveIn = null;
       return null;
     } catch (e) {
       return reasonOf(e);
     }
+  }
+
+  // ---- colours as text (export / import: fusion-lab-colour-io.ts): the page gives the families and the one way to paint
+
+  private ioHost(): FusionColourIoHost {
+    return { families: () => this.ioFamilies(), variationNames: () => this.variations.map((v) => v.name), paint: (name, matched) => this.ioPaint(name, matched) };
+  }
+
+  /** every colour family by its words: a whole piece's families, then the families of each part of a piece that has several parts (a piece with one part is the same paint) */
+  private ioFamilies(): (KnownFamily & { hex: string })[] {
+    const out: (KnownFamily & { hex: string })[] = [];
+    for (const p of this.picks) out.push({ piece: this.cardInfo(p.card).label, part: WHOLE_PIECE, family: p.group.name, id: "p|" + p.piece + "|" + p.group.id, hex: p.input.value });
+    for (const g of this.unitGroups) {
+      if (g.units.length < 2) continue;
+      for (const u of g.units) for (const f of u.groups) {
+        const pick = this.unitPicks.find((q) => q.piece === u.id && q.group.id === f.id);
+        out.push({ piece: this.cardInfo(g.piece).label, part: u.label, family: f.name, id: "u|" + u.id + "|" + f.id, hex: pick ? pick.input.value : hex(f.mean) });
+      }
+    }
+    return out;
+  }
+
+  /** the swatch an io id names ("p|<piece>|<family id>" or "u|<unit id>|<family id>"); a unit's families are built when first needed */
+  private ioPick(id: string): Pick | null {
+    const [kind, owner, gid] = id.split("|");
+    if (kind === "p") return this.picks.find((q) => q.piece === owner && String(q.group.id) === gid) ?? null;
+    const u = this.units.find((x) => x.id === owner);
+    if (!u) return null;
+    this.unitFamilies(u);
+    return this.unitPicks.find((q) => q.piece === owner && String(q.group.id) === gid) ?? null;
+  }
+
+  /** the original colours, the matched ones on top, saved as a variation (the same path as Make variation) */
+  private async ioPaint(name: string, matched: readonly MatchedColour[]): Promise<string> {
+    if (!this.model) return "choose a torso first";
+    const targets = matched.map((m) => ({ pick: this.ioPick(m.id), rgb: m.rgb }));
+    this.picks.forEach((p) => { this.setInput(p, rgbOf(hex(p.group.mean))); });
+    this.unitPicks.forEach((p) => { this.setInput(p, rgbOf(hex(p.group.mean))); });
+    for (const t of targets) if (t.pick) this.setInput(t.pick, t.rgb);
+    this.sel = -1; this.link = null; this.markSuggest(false); this.changed();
+    if (!this.chosen().length) return "same";
+    const before = this.variations;
+    await this.apply(name, []);
+    return this.variations !== before ? "saved" : "the helper did not save it";
+  }
+
+  /** nothing selected (Escape, a click on empty space in the 3D view, the Clear button); true when something was selected */
+  clearSelection(): boolean {
+    if (!this.selection) return false;
+    this.select(null, true);
+    return true;
   }
 
   // ---- variations

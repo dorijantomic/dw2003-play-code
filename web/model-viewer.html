@@ -404,12 +404,22 @@ void main() { gl_FragColor = vec4(0.0, 1.0, 0.5, 1.0); }`;
                 }
                 return null;
             }
+            // the face's own number inside its bone (the Lab tells a horn island of a bone's mesh from the rest of it by it)
+            function faceInBone(face) {
+                let n = face;
+                for (let i = 0; i < model.bones.length; i++) {
+                    const c = (model.bones[i].faces || []).length;
+                    if (n < c) return n;
+                    n -= c;
+                }
+                return null;
+            }
             canvas.addEventListener("click", (e) => {
                 if (!pickDone && !viewerApi.onBone) return;
                 if (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4) return;
                 const r = canvas.getBoundingClientRect();
                 const hit = lastDraw && model ? pickUv(lastDraw.pv, lastDraw.positions, faceUvs(), ((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2) : null;
-                if (!pickDone) { viewerApi.onBone(hit ? boneOfFace(hit.face) : null); return; }
+                if (!pickDone) { viewerApi.onBone(hit ? boneOfFace(hit.face) : null, hit ? faceInBone(hit.face) : null); return; }
                 const done = pickDone;
                 pickDone = null; canvas.style.cursor = "";
                 done(hit ? { u: hit.u, v: hit.v, colour: readTexel(hit.u, hit.v) } : null);

@@ -1,9 +1,12 @@
 // Fusion Lab: the rules behind the copy buttons. Pure maths, no page code. A colour change is "the family of `piece` whose mean was `from` goes to `to`".
 // Copy to the other side carries the colour changes of a piece to the same piece on the other side (the rebuild makes new colour families, found
-// again by their mean); hex codes are what the swatches show and accept.
+// again by their mean); a change of one paint UNIT names its unit key ("arms-left|Hand|bone|1": fusion-lab-units.ts unitKeys) instead of a piece, because unit ids
+// carry bone numbers that change in a rebuilt model, and moves with its piece to the other side; hex codes are what the swatches show and accept.
 import { MATCH_DIST } from "./fusion-lab-recolour.js";
+import { moveKey, pieceOfKey } from "./fusion-lab-units.js";
 
 export type Rgb = [number, number, number];
+/** piece = a piece id, or the key of one unit of a piece */
 export interface ColourChange { piece: string; from: number[]; to: Rgb; }
 
 /** "#E8862A" */
@@ -20,10 +23,10 @@ export function parseHex(text: string): Rgb | null {
   return [parseInt(f[0] ?? "0", 16), parseInt(f[1] ?? "0", 16), parseInt(f[2] ?? "0", 16)];
 }
 
-/** all colour changes after "copy to the other side": `dst` takes the changes of `src` (and loses its own); every other piece keeps its own */
+/** all colour changes after "copy to the other side": `dst` takes the changes of `src` and the parts of it (and loses its own); every other piece keeps its own */
 export function carryColours(all: readonly ColourChange[], src: string, dst: string): ColourChange[] {
-  const keep = all.filter((c) => c.piece !== dst);
-  const moved = all.filter((c) => c.piece === src).map((c): ColourChange => ({ piece: dst, from: [...c.from], to: c.to }));
+  const keep = all.filter((c) => pieceOfKey(c.piece) !== dst);
+  const moved = all.filter((c) => pieceOfKey(c.piece) === src).map((c): ColourChange => ({ piece: moveKey(c.piece, src, dst), from: [...c.from], to: c.to }));
   return [...keep, ...moved];
 }
 

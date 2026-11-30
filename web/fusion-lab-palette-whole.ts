@@ -395,7 +395,7 @@ const KHAKI_L_MAX = 0.8;
 const DARK_WARM_C = 0.012;
 const WARM_DARK_SPAN = 0.1;
 const warmC = (c: Lch): Lch => (inWarm(c) && c.C < WARM_MIN_C && c.L < KHAKI_L_MAX ? lch(c.L, WARM_MIN_C, c.h) : c);
-const liftWarm = (c: Lch): Lch => (inWarm(c) ? warmC(c.L < warmFloor(c.h) ? lch(warmFloor(c.h), c.C, c.h) : c) : c);
+export const liftWarm = (c: Lch): Lch => (inWarm(c) ? warmC(c.L < warmFloor(c.h) ? lch(warmFloor(c.h), c.C, c.h) : c) : c);
 /** a colour that keeps its own darkness in the warm band turns towards red (at most TONE_TURN degrees: no new hue) and fades to a dark neutral (not brown, not olive) */
 const darkWarm = (c: Lch): Lch => {
   if (!inWarm(c) || c.L >= WARM_L) return c;
@@ -478,7 +478,7 @@ function missBy(g: PaletteGroup, to: Rgb, w: { L: number; a: number; b: number }
 /**
  * The colour to hand makeTransform so that the family's measured mean becomes `want`. The transform is not linear in the target: first a grid over the target's lightness, then a few corrections from the best one, kept only when closer.
  */
-function calibrate(g: PaletteGroup, want: Lch): { to: Rgb; got: Rgb; err: number } {
+export function calibrate(g: PaletteGroup, want: Lch): { to: Rgb; got: Rgb; err: number } {
   const w = oklabOf(rgbOfLch(want.L, want.C, want.h));
   const hueOf = (a: number, b: number): number => mod360((Math.atan2(b, a) * 180) / Math.PI);
   let best: { to: Rgb; got: Rgb; err: number } | null = null;

@@ -86,3 +86,20 @@ test("dropper maths: texel and colour; see-through texel = nothing", () => {
   assert.deepEqual(texelColour(px, 2, 0, 0), [10, 20, 30]);
   assert.equal(texelColour(px, 2, 1, 0), null);
 });
+
+test("copy to the other side carries the colours of the parts too (unit keys): the target's own part colours go, other pieces' parts stay", () => {
+  const all = [
+    ch("arms-left|Hand|bone|1", [200, 100, 50], [10, 20, 30]), ch("arms-left|Claw|island|2", [90, 90, 90], [4, 5, 6]), ch("arms-left", [1, 2, 3], [7, 8, 9]),
+    ch("arms-right|Hand|bone|1", [60, 60, 60], [1, 1, 1]), ch("head|Horn|island|1", [5, 5, 5], [2, 2, 2]),
+  ];
+  const out = carryColours(all, "arms-left", "arms-right");
+  assert.deepEqual(out.map((c) => c.piece), ["arms-left|Hand|bone|1", "arms-left|Claw|island|2", "arms-left", "head|Horn|island|1", "arms-right|Hand|bone|1", "arms-right|Claw|island|2", "arms-right"]);
+  assert.deepEqual(out[4].to, [10, 20, 30]);
+  assert.deepEqual(out[4].from, [200, 100, 50]);
+});
+
+test("a carried part colour finds its family again by key and mean on the rebuilt model", () => {
+  const picks = [{ piece: "arms-right|Hand|bone|1", mean: [198, 104, 52] }, { piece: "arms-right|Hand|bone|1", mean: [20, 20, 20] }, { piece: "arms-right", mean: [200, 100, 50] }];
+  const to = applyCarry(picks, [ch("arms-right|Hand|bone|1", [200, 100, 50], [10, 20, 30])]);
+  assert.deepEqual(to, [[10, 20, 30], null, null], "only the family of that part, not the piece's own family of the same colour");
+});

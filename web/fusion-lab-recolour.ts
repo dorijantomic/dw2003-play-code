@@ -7,7 +7,9 @@ export type Rgb = [number, number, number];
 
 /** one colour family of a piece, as /api/colourlive sends it */
 export interface LiveGroup { id: number; kind: "chromatic" | "neutral" | "dark"; mean: number[]; keys: number[]; shades: number[][]; }
-export interface LivePiece { mask: string; groups: LiveGroup[]; }
+export interface LivePiece { mask: string; groups: LiveGroup[]; /** [x, y, width, height]: the mask holds only this rectangle of the sheet (bits run row by row inside it); absent = the whole sheet */ box?: number[]; }
+/** one paint unit (a bone of a piece, or an island of its mesh) as /api/colourlive sends it: the same as a piece, and the piece it belongs to */
+export interface LiveUnit extends LivePiece { piece: string; }
 
 /** a saved change finds its family again within this RGB distance of the family's mean (fuse_colour.py MATCH_DIST) */
 export const MATCH_DIST = 90;
@@ -106,7 +108,11 @@ export function matchGroup(groups: LiveGroup[], frm: readonly number[]): LiveGro
 
 const keyOf = (r: number, g: number, b: number): number => (r << 16) | (g << 8) | b;
 
-/** the sheet of one model with the texels of every colour family of every piece found; a change is written into `pixels` */
+/** how much of the colour is kept on texels that are not selected (view) and how far the selected texels are lightened towards white */
+export const DIM_KEEP = 0.35;
+export const LIGHTEN = 0.15;
+
+/** the sheet of one model with the texels of every colour family of every piece (and of every unit of a piece) found; a change is written into `pixels` */
 export class LiveColour {
   readonly width: number;
   readonly height: number;
@@ -116,18 +122,30 @@ export class LiveColour {
   private readonly texels = new Map<string, Int32Array>();          // "piece|group id" -> texel indices (row by row) of that family in that piece
   private readonly groups = new Map<string, LiveGroup[]>();
   private readonly byId = new Map<string, LiveGroup>();
+  private readonly masks = new Map<string, { bits: Uint8Array; x: number; y: number; w: number; h: number }>();      // piece or unit id -> packed texel mask and the sheet rectangle it covers
+  private readonly unitList: string[] = [];
 
-  constructor(rgba: Uint8ClampedArray, width: number, height: number, pieces: Record<string, LivePiece>, maskBytes: (b64: string) => Uint8Array) {
+  constructor(rgba: Uint8ClampedArray, width: number, height: number, pieces: Record<string, LivePiece>, maskBytes: (b64: string) => Uint8Array, units: Record<string, LiveUnit> = {}) {
     this.width = width; this.height = height;
     this.original = rgba.slice(); this.pixels = rgba.slice();
+    this.add(pieces, maskBytes);
+    this.add(units, maskBytes);
+    this.unitList.push(...Object.keys(units));
+  }
+
+  private add(pieces: Record<string, LivePiece>, maskBytes: (b64: string) => Uint8Array): void {
+    const { width, height } = this, rgba = this.original;       // (height is the default rectangle of a mask with no box)
     for (const [pid, piece] of Object.entries(pieces)) {
       this.groups.set(pid, piece.groups);
       const bits = maskBytes(piece.mask);
+      const [bx, by, bw, bh] = [piece.box?.[0] ?? 0, piece.box?.[1] ?? 0, piece.box?.[2] ?? width, piece.box?.[3] ?? height];
+      this.masks.set(pid, { bits, x: bx, y: by, w: bw, h: bh });
       const of = new Map<number, number>();
       for (const g of piece.groups) { this.byId.set(pid + "|" + g.id, g); for (const k of g.keys) of.set(k, g.id); }
       const lists = new Map<number, number[]>();
-      for (let t = 0; t < width * height; t++) {
-        if (((bits[t >> 3] ?? 0) >> (7 - (t & 7)) & 1) === 0) continue;
+      for (let k = 0; k < bw * bh; k++) {
+        if (((bits[k >> 3] ?? 0) >> (7 - (k & 7)) & 1) === 0) continue;
+        const t = (by + Math.floor(k / bw)) * width + bx + (k % bw);
         const o = t * 4;
         if ((rgba[o + 3] ?? 0) === 0) continue;
         const gid = of.get(keyOf(rgba[o] ?? 0, rgba[o + 1] ?? 0, rgba[o + 2] ?? 0));
@@ -137,6 +155,28 @@ export class LiveColour {
       }
       for (const [gid, l] of lists) this.texels.set(pid + "|" + gid, Int32Array.from(l));
     }
+  }
+
+  private inMask(id: string, t: number): boolean {
+    const m = this.masks.get(id);
+    if (!m) return false;
+    const x = (t % this.width) - m.x, y = Math.floor(t / this.width) - m.y;
+    if (x < 0 || y < 0 || x >= m.w || y >= m.h) return false;
+    const k = y * m.w + x;
+    return (((m.bits[k >> 3] ?? 0) >> (7 - (k & 7))) & 1) === 1;
+  }
+
+  /** the sheet as it is shown with `selected` (a piece or unit id) lit: everything else dimmed (DIM_KEEP), the selected texels lightened; null = the sheet as it is */
+  view(selected: string | null): Uint8ClampedArray {
+    if (!selected || !this.masks.has(selected)) return this.pixels;
+    const out = this.pixels.slice();
+    for (let t = 0; t < this.width * this.height; t++) {
+      const o = t * 4;
+      if ((out[o + 3] ?? 0) === 0) continue;
+      const lit = this.inMask(selected, t);
+      for (let c = 0; c < 3; c++) { const v = out[o + c] ?? 0; out[o + c] = lit ? v + (255 - v) * LIGHTEN : v * DIM_KEEP; }
+    }
+    return out;
   }
 
   groupsOf(piece: string): LiveGroup[] { return this.groups.get(piece) ?? []; }
@@ -150,6 +190,7 @@ export class LiveColour {
       for (const [k, idx] of this.texels) {
         const cut = k.lastIndexOf("|");
         const piece = k.slice(0, cut), gid = Number(k.slice(cut + 1));
+        if (this.unitList.includes(piece)) continue;                       // a unit's texels are its piece's texels too: owners are pieces
         for (const x of idx) { const l = m.get(x); if (l) l.push({ piece, gid }); else m.set(x, [{ piece, gid }]); }
       }
       this.owners = m;

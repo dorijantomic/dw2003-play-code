@@ -8,6 +8,7 @@ The page web/fusion-lab.html cannot run python, so it talks to this small server
 
 API (JSON, CORS only for localhost pages):
   GET  /api/models                       names + ids + rookie flag, earlier fusions
+  GET  /api/bodyfacts                    per model folder: species type, tags, body plan, wings (for the Humanoid / Beast / Dragon ... buttons)
   GET  /api/candidates?model=&kind=[&side=left|right]   the parts fuse.py finds on a model (by position), each with its bone-list spec and trust (trusted + reasons, from ~/dw3-fusion/part_trust.json).
                                          With side= (arms, legs, wings): the ONE chain of that side (spec = one bone list, pair_spec = both), and limits = plain-word reasons
                                          why this torso cannot take a piece there (fuse.part_limits)
@@ -23,10 +24,10 @@ API (JSON, CORS only for localhost pages):
                                          (~/dw3-fusion/part_overrides.json, private, never in git; fuse.py uses these before its own finding)
   GET  /api/has                          which pieces (arms, legs, wings, tail) each Digimon has by anatomy.json: the page greys donors that lack a piece
   GET  /api/colourlive?model=            the model's sheet with every piece on its own texels + the texel masks and colour families, so the page recolours one family live (no helper call)
-  GET  /api/colour?model=                the colour families of every piece of a model (built fusion or plain Digimon), with their shades
+  GET  /api/colour?model=                the colour families of every piece of a model (built fusion or plain Digimon), with their shades; also "units": the paint units (every bone with mesh, and the horn / spike / claw islands of a bone mesh: fuse_units.py) with their own families
   GET  /api/partnames?model=             the real part word of each bone (Horn, Mane, Wing ...) from bodies.json / part_overrides.json; a fusion's bones are traced back to their source Digimon
   GET  /api/variations?model=            the saved colour variations of a model
-  POST /api/variations {model, name, changes:[{piece, from:[r,g,b], to:[r,g,b]}]}   makes the variation (a model of its own, id <model>_<name>), installs it
+  POST /api/variations {model, name, changes:[{piece, from:[r,g,b], to:[r,g,b]}]}   (piece = a piece id or one unit id "<piece>:<bone>" / "<piece>:<bone>.<island>")   makes the variation (a model of its own, id <model>_<name>), installs it
   POST /api/variations/delete {model, slug}   removes the saved change list, the working folder, the installed model folder, sheet, HD sheet and manifest line; refused while a boss fights in it or a favourite uses it
   GET  /api/gallery?kind=head|arms|legs|wings|tail[&base=&side=]   the parts gallery: one card per matching part of every usable Digimon (best fit against the base's own part first), each with the name of its picture
   GET  /api/gallery?kind=bones&base=&bones=1,2,3   the best bone set of every other Digimon to take those base bones' place (fuse.suggest_bones)
@@ -93,6 +94,19 @@ def is_model(i): return bool(ID_RE.match(i)) and os.path.exists(MODELS + "/%s/an
 
 
 def is_fusion(i): return bool(ID_RE.match(i)) and os.path.exists(FUS + "/%s/anim.json" % i)
+
+
+def api_bodyfacts():
+    """the body facts of every Digimon model folder, from the anatomy list (research data, read at run time, never in the repo); {} when there is none"""
+    out = {}
+    for r in read_json(ANATOMY, []):
+        f = r.get("folder")
+        if not f: continue
+        if f in out:      # two rows for one folder: tags and wings add up
+            out[f]["speciesTags"] = sorted(set(out[f]["speciesTags"]) | set(r.get("speciesTags") or []))
+            out[f]["wings"] = max(out[f]["wings"], int(r.get("wings") or 0)); continue
+        out[f] = {"speciesType": str(r.get("speciesType") or ""), "speciesTags": list(r.get("speciesTags") or []), "bodyPlan": str(r.get("bodyPlan") or ""), "wings": int(r.get("wings") or 0)}
+    return {"facts": out}
 
 
 def api_models():
@@ -478,8 +492,37 @@ def api_colour(model):
         pm, mj, tex = fcol.piece_bone_map(model)
         rep = fcol.strip_groups(fcol.piece_report(mj, tex, pm))
         surface = piece_surface(model, pm)
+        units = unit_rows(model, pm, mj, tex)
     arr_colours = len({tuple(c) for c in tex.convert("RGBA").getdata() if c[3] > 0})
-    return {"model": model, "pieces": rep, "sheet": tex.size[0], "colours": arr_colours, "variations": fcol.list_variations(model), "surface": surface}
+    return {"model": model, "pieces": rep, "sheet": tex.size[0], "colours": arr_colours, "variations": fcol.list_variations(model), "surface": surface, "units": units}
+
+
+UNIT_FALLBACK = {"torso": "Body", "head": "Head", "tail": "Tail", "arms": "Arm", "legs": "Leg", "wings": "Wing"}      # the word of a paint unit that has no part name: its piece's
+
+
+def unit_rows(model, pm, mj, tex):
+    """The paint units of the model (fuse_units.py: every bone that has mesh, and the horn / spike / claw islands of a bone's mesh), in order, each with its words, its
+    texels and its colour families: [dict(id, piece, bone, island (0 = the bone's own mesh), label, texels, shared, groups, touch)]. Call with LOCK held."""
+    import fuse_units
+    order, units = fuse_units.unit_map(fuse.load_model(model), pm)
+    rep = fcol.strip_groups(fcol.unit_report(mj, tex, units))
+    files = []
+    names = _part_names(model, files)
+    words = {}
+    for uid in order:
+        u = units[uid]; w = names.get(u["bone"])
+        words[uid] = fuse_units.island_word(w, u["up"], u["piece"]) if u["island"] else (w or UNIT_FALLBACK.get(u["piece"].split("-")[0], "Part"))      # a bone with no word of its own is called what its piece is
+    seen = {}
+    for uid in order: seen[(units[uid]["piece"], words[uid])] = seen.get((units[uid]["piece"], words[uid]), 0) + 1
+    count = {}; out = []
+    for uid in order:
+        u = units[uid]; key = (u["piece"], words[uid]); count[key] = count.get(key, 0) + 1
+        label = words[uid] + (" %d" % count[key] if seen[key] > 1 else "")
+        r = rep.get(uid) or dict(texels=0, shared=0, groups=[], touch=[])
+        row = dict(id=uid, piece=u["piece"], bone=u["bone"], island=u["island"], label=label, texels=r["texels"], shared=r["shared"], groups=r["groups"], touch=r["touch"])
+        if u["island"]: row["faces"] = [fi for _, fi in u["faces"]]      # a click on the model finds the island by its faces
+        out.append(row)
+    return out
 
 
 def piece_surface(model, pm):
@@ -1242,6 +1285,7 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}
         if u.path == "/api/models": self._run(api_models)
+        elif u.path == "/api/bodyfacts": self._run(api_bodyfacts)
         elif u.path == "/api/candidates": self._run(lambda: api_candidates(q.get("model", ""), q.get("kind", ""), q.get("side") or None))
         elif u.path == "/api/has": self._run(api_has)
         elif u.path == "/api/skeleton": self._run(lambda: api_skeleton(q.get("model", "")))

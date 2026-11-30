@@ -1,5 +1,5 @@
 // Fusion Lab: the one feedback helper (working words at once, done or error words, busy buttons, no double start). No page: stand-in buttons and a stand-in message line.
-import { test } from "node:test";
+import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { FusionNotify, reasonOf } from "../web/fusion-lab-notify.js";
 
@@ -120,4 +120,40 @@ test("run does nothing when the same action is already running", async () => {
 test("reasonOf: an Error's message, anything else as text", () => {
   assert.equal(reasonOf(new Error("boom")), "boom");
   assert.equal(reasonOf("plain"), "plain");
+});
+
+test("B104: a long wait shows the seconds so far, once a second, and stops when it ends", () => {
+  mock.timers.enable({ apis: ["setInterval", "Date"] });
+  try {
+    const { notify, shown } = setup();
+    const h = notify.begin("variation", "Saving variation 'Fire'...", []);
+    assert.ok(h);
+    mock.timers.tick(500);
+    assert.equal(shown.length, 1, "nothing new before one second");
+    mock.timers.tick(600);
+    assert.deepEqual(shown[1], ["working", "Saving variation 'Fire'... 1 s"]);
+    mock.timers.tick(2000);
+    assert.deepEqual(shown[shown.length - 1], ["working", "Saving variation 'Fire'... 3 s"]);
+    h.ok("Saved.");
+    const n = shown.length;
+    mock.timers.tick(5000);
+    assert.equal(shown.length, n, "no more words after the action ended");
+  } finally { mock.timers.reset(); }
+});
+
+test("B104: two actions at once (import and its variation) do not fight over the line", () => {
+  mock.timers.enable({ apis: ["setInterval", "Date"] });
+  try {
+    const { notify, shown } = setup();
+    const outer = notify.begin("import-colours", "Importing colours...", []);
+    const inner = notify.begin("variation", "Saving variation 'a'...", []);
+    assert.ok(outer && inner);
+    mock.timers.tick(3000);
+    const texts = shown.map((s) => s[1]);
+    assert.ok(!texts.some((t) => t.startsWith("Importing colours... ")), "the older action's seconds never overwrite the newer words");
+    assert.equal(texts[texts.length - 1], "Saving variation 'a'... 3 s");
+    inner.ok("Saved variation 'a'.");
+    outer.ok("Saved 1 variation: a.");
+    assert.equal(shown[shown.length - 1][1], "Saved 1 variation: a.");
+  } finally { mock.timers.reset(); }
 });

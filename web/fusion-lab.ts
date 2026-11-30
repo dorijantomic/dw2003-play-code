@@ -3,7 +3,7 @@
 // An empty piece keeps the torso Digimon's own. The pure rules are in fusion-lab-logic.ts and fusion-lab-pieces.ts.
 import type {
   FusionBattleReply, FusionBossBalance, FusionBossInfo, FusionBossDeleteReply, FusionBossReply, FusionBossTuneReply, FusionBossesReply, FusionBossThemeReply, FusionStage, FusionThemeInfo, FusionThemesReply, FusionStagesReply, FusionBuildReply, FusionCandidate, FusionCheckReply, FusionCandidatesReply,
-  FusionFavorite, FusionFavoritesReply, FusionHasReply, FusionLabBody, FusionLabRecipe, FusionModelsReply, FusionNote, FusionPieceInfo,
+  FusionFavorite, FusionFavoritesReply, FusionBodyFactsReply, FusionHasReply, FusionLabBody, FusionLabRecipe, FusionModelsReply, FusionNote, FusionPieceInfo,
   FusionPieceView, FusionRandomReply, FusionSkeleton, FusionSubtreeReply, FusionSuggestReply, FusionVariationBody, FusionVariationListReply,
 } from "./types/fusion-lab.js";
 import { SIZE_MAX, SIZE_MIN, choicesFromOps, emptyChoices, isAddBonesOp, opLabel, opsFromChoices, withSize } from "./fusion-lab-pieces.js";
@@ -12,6 +12,8 @@ import { addAddOp, addBonesOp, addOwn, addPieceIdOf, addSwap, addWords, copyAdd,
 import { FusionSwapDialog } from "./fusion-lab-swapdlg.js";
 import type { SwapPreset } from "./fusion-lab-swapdlg.js";
 import { FusionGallery } from "./fusion-lab-gallery-ui.js";
+import { BodyChips } from "./fusion-lab-bodychips.js";
+import { buildBodyIndex } from "./fusion-lab-bodygroups.js";
 import { baseSetFor, donorSideFor, isPartKind, KIND_CHIPS, SWAP_CHIPS } from "./fusion-lab-gallery.js";
 import type { BasePart, GalleryCard } from "./fusion-lab-gallery.js";
 import { bossListFailed, bossListOf } from "./fusion-lab-boss-file.js";
@@ -78,6 +80,9 @@ const pickNote = elOf("pickNote", HTMLDivElement);
 const pickList = elOf("pickList", HTMLDivElement);
 const pickSearch = elOf("pickSearch", HTMLInputElement);
 const pickItems = elOf("pickItems", HTMLUListElement);
+const pickBodyHost = elOf("pickBody", HTMLDivElement);
+/** the body-type buttons above the Digimon list: one click shows only Humanoid, Beast, Dragon ... */
+const pickBody = new BodyChips(pickBodyHost, () => paintList());
 const pickSide = elOf("pickSide", HTMLDivElement);
 const pickClose = elOf("pickClose", HTMLButtonElement);
 const torsoBox = elOf("torsoBox", HTMLDivElement);
@@ -899,13 +904,15 @@ function paintList(): void {
   const marking = pickCell === MARK_CELL;
   if (pickCell && pickCell.id !== TORSO && !marking && pickCell !== SWAP_CELL) pickRows.push({ own: true, entry: null, usable: true, reason: null });
   const adding = pickCell !== null && views.get(pickCell.id)?.info.canAdd === true;
-  const matches = matchEntries(entries, pickSearch.value);
+  const found = matchEntries(entries, pickSearch.value);
+  pickBody.count(found.map((e) => e.id));
+  const matches = found.filter((e) => pickBody.accepts(e.id));
   // marking bones is allowed on any Digimon, also the ones that cannot be fused
   for (const e of matches) { const s = marking ? { usable: true, reason: null } : donorState(e, kind, has); pickRows.push({ own: false, entry: e, usable: s.usable, reason: s.reason }); }
   const first = marking ? (matches[0] ?? null) : topUsable(matches, kind, has);
   pickActive = pickRows.findIndex((r) => r.entry !== null && r.entry === first);
   pickItems.textContent = "";
-  if (!matches.length) pickItems.appendChild(el("li", "off", "No Digimon matches \"" + pickSearch.value.trim() + "\"."));
+  if (!matches.length) pickItems.appendChild(el("li", "off", pickSearch.value.trim() ? "No Digimon matches \"" + pickSearch.value.trim() + "\"." : "No Digimon of this kind."));
   pickRows.forEach((r, i) => {
     const li = el("li", (r.own ? "own " : "") + (r.usable ? "" : "off "));
     li.setAttribute("role", "option");
@@ -953,6 +960,7 @@ function openPicker(cell: DollCell): void {
       : "Greyed names have no " + nounOf(cell.slot ? cell.slot.kind : "head") + " or cannot be fused.";
   pickList.hidden = false; pickSide.hidden = true;
   pickSearch.value = "";
+  pickBody.reset();
   paintList();
   picker.showModal();
   pickSearch.focus();
@@ -1161,13 +1169,22 @@ const colour = new FusionColour({
 });
 
 /** the 3D window's own page: the model it shows, and the hook that tells the Lab which bone a click on the model hit */
-type ViewerWindow = Window & { _model?: SizeModel; _viewer?: { onBone: ((bone: number | null) => void) | null } };
+type ViewerWindow = Window & { _model?: SizeModel; _viewer?: { onBone: ((bone: number | null, face?: number | null) => void) | null } };
 viewer.addEventListener("load", () => {
   colour.viewerLoaded();
   const win = viewer.contentWindow as ViewerWindow | null;
   const vw = win ? win._viewer : undefined;
-  if (vw) vw.onBone = (bone) => { void modelClicked(bone); };
+  if (vw) vw.onBone = (bone, face) => { void modelClicked(bone, face ?? null); };
+  if (win) win.addEventListener("keydown", escapeClearsSelection);
 });
+/** Escape clears the part selection (typing in a box keeps Escape for the box); the 3D window has its own keyboard focus after a click, so it listens too */
+function escapeClearsSelection(ev: KeyboardEvent): void {
+  if (ev.key !== "Escape" || ev.defaultPrevented) return;
+  const t = ev.target;
+  if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || document.querySelector("dialog[open]")) return;
+  if (colour.clearSelection()) ev.preventDefault();
+}
+document.addEventListener("keydown", escapeClearsSelection);
 initFold(document.body);                      // every fold (details with an id) is remembered in localStorage
 
 /** LIVE size: the pieces of the shown build (from the helper) and the viewer's model they are applied to */
@@ -1243,9 +1260,10 @@ async function boneOwnersOf(model: string): Promise<Map<number, string>> {
 }
 
 /** a click on the 3D model: the piece the bone belongs to (walking up to the nearest piece) opens in Step 1; the torso opens its picker; a click on nothing does nothing */
-async function modelClicked(bone: number | null): Promise<void> {
+async function modelClicked(bone: number | null, face: number | null = null): Promise<void> {
   const shown = shownModel, win = viewer.contentWindow as ViewerWindow | null;
   const model = win ? win._model : undefined;
+  if (bone === null && stepNo === 2) { colour.clearSelection(); return; }                  // a click on empty space clears the part selection
   if (bone === null || !shown || !model) return;
   if (!livePieces || livePieces.model !== shown) await loadLivePieces(shown);
   if (baseId && !parCache.has(baseId)) { try { await loadPar(baseId); } catch (e) { /* the torso's own pieces are then not told apart */ } }
@@ -1260,7 +1278,9 @@ async function modelClicked(bone: number | null): Promise<void> {
     const owner = owners.get(x);
     if (owner) { id = owner; break; }
   }
-  if (stepNo === 2) {                                                      // Step 2: the click opens the colour card of the piece
+  if (stepNo === 2) {                                                      // Step 2: the click selects the part (a bone of the piece, or a horn island) and opens the colour card of the piece
+    const part = colour.selectAtBone(bone, face);
+    if (part !== null) { notify.say("ok", "Selected " + part + ". The 3D view lights it. Click it again, or press Whole piece, to widen."); return; }
     const want = id ?? TORSO, opened = colour.openCard(want);
     const pid = opened ? want : TORSO;
     if (!opened) colour.openCard(TORSO);
@@ -1462,6 +1482,16 @@ async function loadFavs(): Promise<void> {
 }
 
 /** every Digimon name the game has (enemies and partners), on top of the Lab's own list, so a suggestion is never one of them */
+/** which body kinds each Digimon is (Humanoid, Beast ...): from the helper; without them the buttons stay hidden */
+async function loadBodyKinds(): Promise<void> {
+  try {
+    const d = await api<FusionBodyFactsReply>("/api/bodyfacts");
+    const index = buildBodyIndex(d.facts);
+    pickBody.setIndex(index); gallery.setBodyIndex(index);
+    pickBodyHost.hidden = index.size === 0;
+  } catch (e) { pickBodyHost.hidden = true; }
+}
+
 async function loadKnownNames(): Promise<void> {
   try {
     const [d, en] = await Promise.all([
@@ -1483,6 +1513,7 @@ async function loadLists(): Promise<void> {
   entryById = new Map(entries.map((e) => [e.id, e]));
   knownNames = knownSet(entries.filter((e) => !e.fusion).map((e) => e.name));
   void loadKnownNames();
+  await loadBodyKinds();
   await loadFavs();
 }
 

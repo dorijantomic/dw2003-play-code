@@ -149,6 +149,17 @@ export interface Palette {
   /** whole-creature palettes: the colour of each role (turns false: a theme, far pieces take its own hues), and how far apart the main-skin colours of all pieces end up (OKLab; the target is under MAIN_SPREAD_MAX) */
   roles?: { main: Rgb; second: Rgb; accent: Rgb; turns?: boolean };
   mainSpread?: number;
+  /** the paint UNITS (fuse_units.py) a whole-creature palette gives a colour of their own: a hand, foot, horn / spike / claw or weapon that is not the colour of its piece */
+  units?: UnitPaint[];
+}
+/** how a unit stands out from its piece: "dark" / "light" = the piece colour a step darker / lighter, "bone" = ivory, "metal" = tinted silver, "main" / "second" / "accent" = that colour of the palette */
+export type UnitMode = "dark" | "light" | "bone" | "metal" | "main" | "second" | "accent";
+export interface UnitPaint {
+  /** the unit's id ("arms-left:9") */
+  id: string;
+  mode: UnitMode;
+  /** per colour group of the unit (same order as the unit's groups): the colour handed to the colour change, null = the group keeps its colour (the piece shows through) */
+  targets: Targets;
 }
 export interface SkippedPalette { id: string; name: string; reason: string; }
 export interface Suggestions { palettes: Palette[]; skipped: SkippedPalette[]; families: number; protectedFamilies: number; }

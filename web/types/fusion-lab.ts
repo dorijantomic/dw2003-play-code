@@ -1,5 +1,6 @@
 import type { BuildOp, RecipeOp } from "../fusion-lab-pieces.js";
 import type { DollCell, HasMap } from "../fusion-lab-logic.js";
+import type { BodyFacts } from "../fusion-lab-bodygroups.js";
 
 /** One line shown on a piece card. block = the build cannot run until it is fixed. */
 export interface FusionNote { level: "block" | "warn" | "info"; text: string; }
@@ -60,17 +61,22 @@ export interface FusionColourGroup { id: number; name: string; kind: string; mea
 /** two colours that sit next to each other on the sheet (groups a and b of the piece) and were clearly different */
 export interface FusionColourTouch { a: number; b: number; ca: number[]; cb: number[]; n: number; }
 export interface FusionColourPiece { texels: number; shared: number; groups: FusionColourGroup[]; touch?: FusionColourTouch[]; }
+/** /api/colour: one paint UNIT (fuse_units.py): a bone of a piece that has mesh, or a horn / spike / claw island of a bone's mesh. id = "<piece>:<bone>" or "<piece>:<bone>.<island>". */
+export interface FusionColourUnit { id: string; piece: string; bone: number; /** 0 = the bone's own mesh, k = island k of the bone */ island: number; label: string; texels: number; shared: number; groups: FusionColourGroup[]; touch?: FusionColourTouch[]; /** an island's face indices in its bone (a click on the model finds the island by them); absent for a bone's own mesh */ faces?: number[]; }
 /** one saved change of a variation: the family of `piece` whose mean colour is `from` becomes `to` */
 export interface FusionColourChange { piece: string; from: number[]; to: number[]; }
 export interface FusionVariation { name: string; slug: string; id: string; changes: FusionColourChange[]; made: string; }
 /** `surface`: each colour piece's share of the model's surface (rest-pose triangle area; an older helper sends none) */
-export interface FusionColourReply { model: string; pieces: Record<string, FusionColourPiece>; sheet: number; colours: number; variations: FusionVariation[]; surface?: Record<string, number>; }
+export interface FusionColourReply { model: string; pieces: Record<string, FusionColourPiece>; sheet: number; colours: number; variations: FusionVariation[]; surface?: Record<string, number>; /** the paint units in order (an older helper sends none) */ units?: FusionColourUnit[]; }
 /** GET /api/colourlive: what the page needs to recolour one colour family at a time in the 3D view */
 export interface FusionColourLiveReply {
   width: number; height: number; png: string;
   uvs: Record<string, number[][]>;
-  pieces: Record<string, { mask: string; groups: { id: number; kind: "chromatic" | "neutral" | "dark"; mean: number[]; keys: number[]; shades: number[][] }[] }>;
+  pieces: Record<string, FusionLivePiece>;
+  /** the paint units, each on texels of its own (an older helper sends none) */
+  units?: Record<string, FusionLivePiece & { piece: string }>;
 }
+export interface FusionLivePiece { mask: string; /** [x, y, width, height] of the sheet rectangle the mask holds (a unit); absent = the whole sheet */ box?: number[]; groups: { id: number; kind: "chromatic" | "neutral" | "dark"; mean: number[]; keys: number[]; shades: number[][] }[]; }
 export interface FusionVariationReport { applied: { piece: string; group: string; texels: number }[]; missing: FusionColourChange[]; copied: string[]; sheet: number; }
 export interface FusionVariationReply { ok: boolean; id: string; slug: string; report: FusionVariationReport; variations: FusionVariation[]; error?: string; }
 export interface FusionVariationListReply { ok: boolean; variations: FusionVariation[]; error?: string; }
@@ -93,6 +99,9 @@ export interface FusionModelEntry { id: string; name: string; rookie: boolean; b
 /** /api/models: one earlier fusion. */
 export interface FusionBuiltEntry { id: string; name: string | null; blocked: string | null; }
 export interface FusionModelsReply { models: FusionModelEntry[]; fusions: FusionBuiltEntry[]; rookie_note: string; }
+
+/** /api/bodyfacts: the body facts of every Digimon model folder (species type, tags, body plan, wings) */
+export interface FusionBodyFactsReply { facts: Record<string, BodyFacts>; }
 
 /** what the datalist knows about one id */
 export interface FusionListEntry { label: string; rookie: boolean; blocked: string | null; }
