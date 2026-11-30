@@ -12,6 +12,7 @@
 // Slots: +0x00 prompt, +0x04 BIT label, +0x08 money, +0x0C.. rows, +0x24 cursor,
 // card c at +0x2C*c: +0x28 name, +0x2C.. five labels, +0x40.. five values.
 import { drawHomeMenuPanel } from "../home-menu-draw.ts";
+import { noteMenuMoving } from "../menu-speed.ts";
 
 export interface PauseListMemory {
     read8(addr: number): number;
@@ -118,6 +119,7 @@ const slot = (mem: PauseListMemory, addr: number) => mem.read32(addr) | 0;
 /** F0x800120b4(fold, open): start a window fold; plays the open or close sound. */
 export function pauseListFoldStart(mem: PauseListMemory, fold: number, open: number, host: PauseListHost): void {
     mem.write32(fold + 0xc, 1);
+    noteMenuMoving();
     const frames = mem.read32(fold) | 0;
     if (open !== 0) {
         host.sfx(PAUSE_LIST_SFX.open);
@@ -137,13 +139,14 @@ export function pauseListFoldStep(mem: PauseListMemory, fold: number): number {
     const value = ((mem.read32(fold + 8) | 0) + step) | 0;
     mem.write32(fold + 8, value);
     if (step > 0) {
-        if (value < 0x1001) return 0;
+        if (value < 0x1001) { noteMenuMoving(); return 0; }
         mem.write32(fold + 8, 0x1000);
     } else {
-        if (value >= 0) return 0;
+        if (value >= 0) { noteMenuMoving(); return 0; }
         mem.write32(fold + 8, 0);
     }
     mem.write32(fold + 0xc, 0);
+    noteMenuMoving();       // the state that waited for this fold moves on next tick (and may start the next window)
     return 1;
 }
 
@@ -381,6 +384,7 @@ function stepWipe(mem: PauseListMemory, obj: number, host: PauseListHost): void 
     // "default" arm that calls +0x28 is not what the jump table does).
     if (step > 6) return;
     if (step <= 5) {
+        noteMenuMoving();
         if (((host.now() - (mem.read32(obj + 0x6c) | 0)) | 0) < 2) return;
         mem.write32(obj + 0x6c, host.now());
         const band = ((mem.read32(obj + 0x68) | 0) + 1) | 0;

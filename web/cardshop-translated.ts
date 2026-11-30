@@ -86,7 +86,7 @@ export function createCardShopTranslated(sfx: PackedSfx | null = null,options: C
   c.handleKey=(_key,state)=>{if(state)c._state=state;};
   c.update=(dt)=>{
     if(!c._open||!c._session||c._error)return;
-    for(const frame of c._clock.advance(dt)) {
+    for(const frame of c._clock.advanceMenu(dt)) {
       c._session.tick(c._state!.keys??[],frame.tick);
       // Original grants/payments happen while the child is still open. Persist
       // that transaction immediately, then preserve it again on screen teardown.

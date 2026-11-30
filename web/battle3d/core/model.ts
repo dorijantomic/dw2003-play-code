@@ -8,6 +8,7 @@ import { loadAssetImage } from "../../assets.js";
 import { loadSkeletalModel, buildSkeletalGLBuffers } from "../skeleton.js";
 import { ActorAnimator } from "../../fight/actor-animator.js";
 import { arenaSlotFor } from "../camera-shots.js";
+import { warmModelEffectSheets, type EffectWarmBody } from "../../battle/core/effect-warm.js";
 import { resolveContactSoundType } from "../../battle3d.js";
 import type { Battle3DContext } from "../../types/battle3d.js";
 
@@ -205,6 +206,10 @@ function freeSkelBufs(bufs: SkelBufs) {
     loadAssetImage(`assets/battle/textures/${folder}.png`).catch(() => null);
     return loadSkeletalModel(folder).then((m) => !!m);
   }
+  // what effect-warm reads of a loaded body: its action scripts and what a technique spawns on it
+  function warmBody(model: EffectWarmBody["model"], anim8r: ActorAnimator) {
+    return { model, techEffectTypes: (id: number) => anim8r.techEffectTypes(id) };
+  }
 function setPlayerDigimon(folder: string | null | undefined) {
     if (folder === B$.playerFolder) return Promise.resolve(!!B$.playerModel);
     B$.playerFolder = folder;
@@ -228,6 +233,7 @@ function setPlayerDigimon(folder: string | null | undefined) {
         B$.playerAnim8r.resetSlotPlacement(arenaSlotFor(folder, "player", B$.placementTable));
         B$.coordinator!.player = B$.playerAnim8r;
         preloadModelProjectiles(m.actions);
+        void warmModelEffectSheets("player", warmBody(m, B$.playerAnim8r)).catch(() => {});   // B048: the sheets this body's techniques spawn
         return true;
       }
       return false;
@@ -254,6 +260,7 @@ function setEnemyDigimon(folder: string | null | undefined) {
         B$.enemyAnim8r.resetSlotPlacement(arenaSlotFor(folder, "enemy", B$.placementTable));
         B$.coordinator!.enemy = B$.enemyAnim8r;
         preloadModelProjectiles(m.actions);
+        void warmModelEffectSheets("enemy", warmBody(m, B$.enemyAnim8r)).catch(() => {});
       }
     });
   }

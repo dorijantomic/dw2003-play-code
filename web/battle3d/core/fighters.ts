@@ -3,6 +3,7 @@ import { MODEL_SCALE, ps1ToRender } from "../math.js";
 import { loadTexture, loadTexturePixels, drawSkeletalMesh, fighterTint } from "../gl.js";
 import { loadSkeletalModel, buildSkeletalGLBuffers, _updateSkeletalVBOGL } from "../skeleton.js";
 import { ActorAnimator } from "../../fight/actor-animator.js";
+import { warmModelEffectSheets } from "../../battle/core/effect-warm.js";
 import { TexturePatchAnimator } from "../../fight/texture-patch-animator.js";
 import { REACTION_DEATH_CLIP, REACTION_EVADE_CLIP, REACTION_HIT_CLIP } from "../../fight/fight-tables.js";
 import { buildBoneWorldMatrices } from "../rotation.js";
@@ -120,6 +121,8 @@ function addFighter(id: string, side: BattleSide, folder: string, dx: number = 0
       f.anim8r = new ActorAnimator(m);
       f.anim8r.resetSlotPlacement(arenaSlotFor(folder, side, B$.placementTable));
       B$.preloadModelProjectiles(m.actions);
+      const anim8r = f.anim8r;
+      void warmModelEffectSheets(side, { model: m, techEffectTypes: (id: number) => anim8r.techEffectTypes(id) }).catch(() => {});   // B048
       _setupExtraPatches(f);
       return true;
     });

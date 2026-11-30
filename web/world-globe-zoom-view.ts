@@ -14,6 +14,8 @@ import * as THREE from "./lib3d/three.module.js";
 import type { Color, Mesh, ShaderMaterial, SpriteMaterial, Texture, Vector2 } from "./lib3d/three.module.js";
 import type { GlobeIconSprite, GlobeScene } from "./world-globe-view.js";
 import type { GlobeRenderer, GlobeSprite } from "./types/world-globe-view.js";
+import { emptyGpuTexture, uploadInPieces, uploadTiles } from "./world-globe-upload.js";
+import type { TilePlacement } from "./world-globe-upload.js";
 import { ZOOM, mapPxMatrix, mapPxToWorld, parseTileInfo, zoomCamera, zoomState } from "./world-globe-zoom.js";
 import { lonLatToPoint, lonLatToUv } from "./world-globe-map.js";
 import { placeKey } from "./world-globe-places.js";
@@ -40,9 +42,15 @@ const PIN_R = ZOOM.pinR;
 /** an sRGB colour, 0..255 a channel */
 export type Rgb = readonly [number, number, number];
 
+/** What a place picture is made of: one image, or the HD tiles (decoded when the texture is filled) placed in a picture of the
+ *  given size (px). */
+export type ZoomPixels =
+    | { kind: "image"; image: HTMLImageElement }
+    | { kind: "tiles"; width: number; height: number; tiles: TilePlacement[] };
+
 /** One place picture, ready for a texture. */
 export interface ZoomPicture {
-    image: HTMLCanvasElement | HTMLImageElement;
+    pixels: ZoomPixels;
     /** the native map size (px): the window works in native px whatever the picture's own size */
     w: number;
     h: number;
@@ -78,53 +86,80 @@ function loadTileIndex(): Promise<unknown> {
     return p;
 }
 
-/** the HD tiles of one map stitched into one canvas of at most MAX_PICTURE_SIDE (tile (c, r) holds picture px
- *  (c * tile, r * tile) at (gutter, gutter)) */
-async function stitchTiles(t: ZoomTileInfo): Promise<HTMLCanvasElement> {
-    const k = Math.min(1, MAX_PICTURE_SIDE / Math.max(t.w, t.h));
-    const c = document.createElement("canvas");
-    c.width = Math.round(t.w * k); c.height = Math.round(t.h * k);
-    const g = c.getContext("2d");
-    if (!g) throw new Error("no 2D canvas");
-    g.imageSmoothingQuality = "high";
-    const skip = new Set(t.skip), jobs: Promise<void>[] = [];
+/** one HD tile, decoded by the browser off the main thread (createImageBitmap): drawing it later costs no decode */
+async function loadTileBitmap(src: string): Promise<ImageBitmap> {
+    const r = await fetch(src);
+    if (!r.ok) throw new Error(`${src}: ${r.status}`);
+    return createImageBitmap(await r.blob());
+}
+
+/** the HD tiles of one map, placed in a picture of at most MAX_PICTURE_SIDE (tile (c, r) holds picture px (c * tile, r * tile) at
+ *  (gutter, gutter)): where each goes and how big it is drawn (neighbours share their edge px, so no seams); nothing is decoded
+ *  or drawn here, the upload (web/world-globe-upload.ts uploadTiles) decodes them a few at a time */
+export function placeTiles(t: ZoomTileInfo, maxSide: number): { width: number; height: number; tiles: TilePlacement[] } {
+    const k = Math.min(1, maxSide / Math.max(t.w, t.h));
+    const width = Math.round(t.w * k), height = Math.round(t.h * k);
+    const skip = new Set(t.skip), tiles: TilePlacement[] = [];
     for (let row = 0; row < t.rows; row++) {
         for (let col = 0; col < t.cols; col++) {
             if (skip.has(`${col}_${row}`)) continue;
             const tw = Math.min(t.tile, t.w - col * t.tile), th = Math.min(t.tile, t.h - row * t.tile);
-            jobs.push(loadImage(`assets-hd/map-tiles/${t.name}/${col}_${row}.webp`).then((im) => {
-                g.drawImage(im, t.gutter, t.gutter, tw, th, col * t.tile * k, row * t.tile * k, tw * k, th * k);
-            }));
+            const x0 = Math.round(col * t.tile * k), y0 = Math.round(row * t.tile * k);
+            const x1 = col * t.tile + tw >= t.w ? width : Math.round((col * t.tile + tw) * k);
+            const y1 = row * t.tile + th >= t.h ? height : Math.round((row * t.tile + th) * k);
+            const url = `assets-hd/map-tiles/${t.name}/${col}_${row}.webp`;
+            tiles.push({ load: () => loadTileBitmap(url), sx: t.gutter, sy: t.gutter, sw: tw, sh: th, dx: x0, dy: y0, dw: x1 - x0, dh: y1 - y0 });
         }
     }
-    await Promise.all(jobs);
-    return c;
+    return { width, height, tiles };
 }
 
 /** The picture the game draws for a map: the HD tiles when they are there, else the native picture. */
-export async function loadZoomPicture(map: string): Promise<ZoomPicture> {
+export async function loadZoomPicture(map: string, maxSide = MAX_PICTURE_SIDE): Promise<ZoomPicture> {
     try {
         const t = parseTileInfo(await loadTileIndex(), map);
         if (t) {
-            const image = await stitchTiles(t);
-            return { image, w: t.w / t.scale, h: t.h / t.scale, source: `HD tiles assets-hd/map-tiles/${map}/ (${t.cols} x ${t.rows}, ${t.w} x ${t.h} -> ${image.width} x ${image.height})` };
+            const { width, height, tiles } = placeTiles(t, maxSide);
+            return { pixels: { kind: "tiles", width, height, tiles }, w: t.w / t.scale, h: t.h / t.scale, source: `HD tiles assets-hd/map-tiles/${map}/ (${t.cols} x ${t.rows}, ${t.w} x ${t.h} -> ${width} x ${height})` };
         }
     } catch (e) {
         console.warn("[world-globe zoom] HD tiles: " + errText(e));
     }
-    const im = await loadImage(`assets/maps/${map}.png`);
-    return { image: im, w: im.naturalWidth, h: im.naturalHeight, source: `native assets/maps/${map}.png (${im.naturalWidth} x ${im.naturalHeight})` };
+    return loadNativePicture(map);
 }
 
-/** The globe picture's mean colour around a place (a square `half` texture px each way): the palette the window is tinted to. */
-export function globePaletteAround(image: HTMLImageElement, ll: LonLat, half = 48): Rgb {
-    const uv = lonLatToUv(ll);
-    const cx = uv.u * image.naturalWidth, cy = (1 - uv.v) * image.naturalHeight;
+/** the game's own picture of a map (no HD tiles) */
+async function loadNativePicture(map: string): Promise<ZoomPicture> {
+    const im = await loadImage(`assets/maps/${map}.png`);
+    return { pixels: { kind: "image", image: im }, w: im.naturalWidth, h: im.naturalHeight, source: `native assets/maps/${map}.png (${im.naturalWidth} x ${im.naturalHeight})` };
+}
+
+/** the palette square's half side as a share of the globe picture's width (48 px of the old 8192 px wide picture, about 2.1 degrees) */
+export const PALETTE_HALF_SHARE = 48 / 8192;
+
+/** the one small canvas the palettes are read through (made on first use; read often, so a CPU canvas) */
+let paletteCanvas: { c: HTMLCanvasElement; g: CanvasRenderingContext2D } | null = null;
+function paletteReader(): { c: HTMLCanvasElement; g: CanvasRenderingContext2D } {
+    if (paletteCanvas) return paletteCanvas;
     const c = document.createElement("canvas");
     c.width = 8; c.height = 8;
-    const g = c.getContext("2d");
+    const g = c.getContext("2d", { willReadFrequently: true });
     if (!g) throw new Error("no 2D canvas");
-    g.drawImage(image, cx - half, cy - half, half * 2, half * 2, 0, 0, 8, 8);
+    paletteCanvas = { c, g };
+    return paletteCanvas;
+}
+
+/** The globe picture's mean colour around a place (a square `half` texture px each way, default the same share of the picture
+ *  at any size): the palette the window is tinted to. `image` is the decoded bitmap (rows top first as in the file; `flippedY` =
+ *  rows bottom first): only the small square is read, nothing of the picture is decoded or copied again. */
+export function globePaletteAround(image: ImageBitmap | HTMLImageElement, ll: LonLat, half?: number, flippedY = false): Rgb {
+    const w = image instanceof ImageBitmap ? image.width : image.naturalWidth, h = image instanceof ImageBitmap ? image.height : image.naturalHeight;
+    const hs = half ?? w * PALETTE_HALF_SHARE;
+    const uv = lonLatToUv(ll);
+    const cx = uv.u * w, cy = (flippedY ? uv.v : 1 - uv.v) * h;
+    const { g } = paletteReader();
+    g.clearRect(0, 0, 8, 8);
+    g.drawImage(image, cx - hs, cy - hs, hs * 2, hs * 2, 0, 0, 8, 8);
     const d = g.getImageData(0, 0, 8, 8).data;
     let r = 0, gr = 0, b = 0;
     for (let i = 0; i < d.length; i += 4) { r += d[i] ?? 0; gr += d[i + 1] ?? 0; b += d[i + 2] ?? 0; }
@@ -132,28 +167,38 @@ export function globePaletteAround(image: HTMLImageElement, ll: LonLat, half = 4
     return [r / n, gr / n, b / n];
 }
 
-/** a picture as a mipmapped texture (scaled down to the GPU limit if it is larger) */
-function pictureTexture(renderer: GlobeRenderer, pic: ZoomPicture): Texture {
-    const maxTex = renderer.capabilities.maxTextureSize;
-    let src: HTMLCanvasElement | HTMLImageElement = pic.image;
-    const pw = src instanceof HTMLCanvasElement ? src.width : src.naturalWidth, ph = src instanceof HTMLCanvasElement ? src.height : src.naturalHeight;
-    if (pw > maxTex || ph > maxTex) {
-        const k = maxTex / Math.max(pw, ph), c = document.createElement("canvas");
-        c.width = Math.floor(pw * k); c.height = Math.floor(ph * k);
-        const g = c.getContext("2d");
-        if (!g) throw new Error("no 2D canvas");
-        g.imageSmoothingQuality = "high";
-        g.drawImage(pic.image, 0, 0, c.width, c.height);
-        src = c;
+/** a picture as a mipmapped texture (scaled down to the GPU limit if it is larger), sent to the GPU in small pieces, one slice per
+ *  frame (web/world-globe-upload.ts), so the upload never holds a frame */
+async function pictureTexture(renderer: GlobeRenderer, pic: ZoomPicture): Promise<Texture> {
+    const anisotropy: number = renderer.capabilities.getMaxAnisotropy();
+    const opts = { flipped: false, sRGB: true, anisotropy };
+    const px = pic.pixels;
+    if (px.kind === "tiles") {
+        const tex = emptyGpuTexture(renderer, px.width, px.height, opts);
+        try {
+            await uploadTiles(renderer, tex, px.height, px.tiles, opts);
+        } catch (e) {
+            tex.dispose();
+            throw e;
+        }
+        return tex;
     }
-    const tex = src instanceof HTMLCanvasElement ? new THREE.CanvasTexture(src) : new THREE.Texture(src);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.generateMipmaps = true;
-    tex.minFilter = THREE.LinearMipmapLinearFilter;
-    tex.magFilter = THREE.LinearFilter;
-    tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-    tex.needsUpdate = true;
-    renderer.initTexture(tex);
+    // one image (the native picture): decoded and scaled to the GPU limit off the main thread, then sent in slices
+    const maxTex = renderer.capabilities.maxTextureSize;
+    const pw = px.image.naturalWidth, ph = px.image.naturalHeight;
+    const k = Math.min(1, maxTex / Math.max(pw, ph));
+    const bitmap = await createImageBitmap(px.image, k < 1
+        ? { resizeWidth: Math.floor(pw * k), resizeHeight: Math.floor(ph * k), resizeQuality: "high", premultiplyAlpha: "none", colorSpaceConversion: "none" }
+        : { premultiplyAlpha: "none", colorSpaceConversion: "none" });
+    const tex = emptyGpuTexture(renderer, bitmap.width, bitmap.height, opts);
+    try {
+        await uploadInPieces(renderer, tex, bitmap, opts);
+    } catch (e) {
+        tex.dispose();
+        throw e;
+    } finally {
+        bitmap.close();
+    }
     return tex;
 }
 
@@ -199,9 +244,21 @@ export function createPictureCache(renderer: GlobeRenderer, max = PICTURE_CACHE)
                 e = made;
                 entries.set(map, made);
                 trim();
-                loadZoomPicture(map).then((pic) => {
+                const maxSide = Math.min(MAX_PICTURE_SIDE, renderer.capabilities.maxTextureSize);
+                loadZoomPicture(map, maxSide).then(async (loaded) => {
                     if (disposed || entries.get(map) !== made) return;      // freed while it loaded
-                    made.tex = pictureTexture(renderer, pic);
+                    let pic = loaded, tex: Texture;
+                    try {
+                        tex = await pictureTexture(renderer, pic);
+                    } catch (e) {
+                        // a tile that will not decode: the native picture instead (as when the tiles are missing)
+                        if (pic.pixels.kind !== "tiles") throw e;
+                        console.warn("[world-globe zoom] HD tiles: " + errText(e));
+                        pic = await loadNativePicture(map);
+                        tex = await pictureTexture(renderer, pic);
+                    }
+                    if (disposed || entries.get(map) !== made) { tex.dispose(); return; }      // freed while it went up
+                    made.tex = tex;
                     made.picture = pic;
                     made.status = "ready";
                 }).catch((err: unknown) => {
@@ -341,7 +398,7 @@ function ringTexture(): Texture {
 /** What the zoom needs to make its objects. */
 export interface ZoomSceneOptions {
     /** the globe picture (the palette each window is tinted to) */
-    globeImage: HTMLImageElement;
+    globeImage: ImageBitmap;
     /** each continent's sea colour (sRGB 0..255) */
     sea: Readonly<Record<GlobeServer, Rgb>>;
 }
@@ -365,6 +422,8 @@ export interface ZoomScene {
     /** set the camera, icons, window, grid and "you are here" for one frame (after this, render); the state used, or null when
      *  there is no target or screen (the camera then comes from the view alone) */
     update(f: ZoomFrame): ZoomState | null;
+    /** compile the window, grid and ring shaders now (the compile runs in the background), so the first zoom does not */
+    warm(): Promise<void>;
     dispose(): void;
 }
 
@@ -378,6 +437,7 @@ export function buildZoomScene(renderer: GlobeRenderer, globe: GlobeScene, opts:
         if (!c) { c = rgbColour(globePaletteAround(opts.globeImage, t.lonLat)); tints.set(t.key, c); }
         return c;
     };
+    for (const t of targets) tintOf(t);     // every place's palette now, from the decoded bitmap: the first zoom reads nothing
     const sea: Record<GlobeServer, Color> = { asuka: rgbColour(opts.sea.asuka), amaterasu: rgbColour(opts.sea.amaterasu) };
     const square = new THREE.PlaneGeometry(2, 2);
     const mapSize = new THREE.Vector2(1, 1);
@@ -501,6 +561,12 @@ export function buildZoomScene(renderer: GlobeRenderer, globe: GlobeScene, opts:
                 hereMat.opacity = 1 - fade;
             }
             return st;
+        },
+        async warm() {
+            const shown = [windowMesh, gridMesh, ring].map((o) => o.visible);
+            for (const o of [windowMesh, gridMesh, ring]) o.visible = true;
+            try { await renderer.compileAsync(scene, camera); }
+            finally { [windowMesh, gridMesh, ring].forEach((o, i) => { o.visible = shown[i] ?? false; }); }
         },
         dispose() {
             for (const o of [windowMesh, gridMesh, ring]) o.removeFromParent();

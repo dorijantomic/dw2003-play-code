@@ -136,7 +136,7 @@ export function createNameEntryTranslated(sfx: PackedSfx | null = null, options:
         if (state) n._state = state;
         if (!n._open || n._error) { if (n._error && n._open) n._finish!(); return; }
         if (!n._session) return;
-        for (const frame of n._clock.advance(dt)) {
+        for (const frame of n._clock.advanceMenu(dt)) {
             n._session.tick(n._state?.keys ?? [], frame.tick);
             if (n._session.finished()) { n._finish!(); break; }
         }

@@ -16,7 +16,12 @@ import { assetMode, setAssetMode, assetRequest, hdAssetUrl,
          ASSET_MODE_AUTHENTIC, ASSET_MODE_HD } from "./assets.js";
 import { buildBossList, esdmgStagesNeeded, filterBossList, startBossBattle } from "./devtools-bosslist.js";
 import { labBossParty, labBossValid } from "./fusion.js";
+import { donorRow } from "./fight/anim-donor-map.js";
+import { modelFolderFor } from "./fight/playability.js";
+import { buildTeam, buildTeamOptions, clipCountsFor, clipWords, labFusionOf, mergeSpecies, parseTeam, TEAM_STORAGE_KEY } from "./devtools-team.js";
+import type { DigimonRecord } from "./types/battle.js";
 import type { DevtoolsData } from "./types/devtools.js";
+import type { DevTeamPlan, TeamOption, TeamPick } from "./types/devtools-team.js";
 
 const $ = (id) => document.getElementById(id) as any;
 
@@ -54,7 +59,7 @@ function seedParty() {
 seedParty();
 
 const frame = $("game");
-let bootMap = null;          // ?map= the current iframe was loaded with
+let bootMap: string | null = null;          // ?map= the current iframe was loaded with
 let dataReady = false;       // toolset data (manifest, enemies, …) loaded
 let gameReady = false;       // game booted inside the iframe
 
@@ -96,6 +101,7 @@ function watchReady() {
     if (up && !gameReady) {
       gameReady = true;
       postBoot();
+      teamApplied = applyTeamNow();
       setReadyPill(true);
       selectLoadedStage();
       const cbs = pendingReady; pendingReady = [];
@@ -142,7 +148,7 @@ async function loadData() {
   // is rooted at web/ (the ui-lab convention) this 404s and nameOf() falls back
   // to the manifest's own per-map name, which carries the same strings.
   const stageNamesFetch = j("../data/stage_names.json").then((v) => v ?? j("data/stage_names.json"));
-  const [manifest, stageNames, enemies, arenas, backdrops, wstag, digimon] = await Promise.all([
+  const [manifest, stageNames, enemies, arenas, backdrops, wstag, digimon, extra, labFile] = await Promise.all([
     j("assets/manifest.json"),
     stageNamesFetch,
     j("assets/data/enemies.json"),
@@ -150,6 +156,8 @@ async function loadData() {
     j("assets/battle/backdrops/manifest.json"),
     j("assets/events/wstag_events.json"),
     j("assets/data/digimon.json"),
+    j("assets/data/extra_species.json"),
+    j("assets/data/fusion_lab_bosses.json"),
   ]);
   DATA.manifest = manifest ?? { maps: [], characters: [] };
   DATA.stageNames = stageNames ?? {};
@@ -158,7 +166,119 @@ async function loadData() {
   DATA.backdrops = backdrops ?? { bySig: {}, byTech: {} };
   DATA.wstag = wstag ?? {};
   DATA.skills = digimon?.skills ?? [];
+  // the species table the game itself reads: the disc's rows plus the enemy-only species made obtainable (web/extra-roster.ts)
+  DATA.species = mergeSpecies(digimon?.digimon ?? [], extra?.digimon ?? []);
+  DATA.labs = Object.values(labFile?.bosses ?? {}).flatMap((raw) => { const lab = labFusionOf(raw); return lab ? [lab] : []; });
   dataReady = true;
+}
+
+// ── "Your team": the three party slots every battle started here uses ─────────
+// The choice is kept in localStorage (key devTeam). The game page boots with the old fixed
+// party; as soon as it is ready (and after every jump/reload) the team is written into its live
+// state through window.__dev.setTeam, so no reload is needed. See web/devtools-team.ts.
+const teamPicks: TeamPick[] = parseTeam(localStorage.getItem(TEAM_STORAGE_KEY));
+let teamApplied: Promise<boolean> = Promise.resolve(false);
+
+async function applyTeamNow(): Promise<boolean> {
+  if (!gameReady || !DATA.species) return false;
+  const dev = win().__dev;
+  if (typeof dev?.setTeam !== "function") {
+    if (sessionStorage.getItem("devTeamReload") !== "1") {
+      sessionStorage.setItem("devTeamReload", "1");
+      log("your team: the game page is an older build without setTeam; reloading it once");
+      reloadGame(bootMap);
+    } else log("your team: the game page still has no setTeam; clear the browser cache and reload this page");
+    return false;
+  }
+  const { plan } = buildTeam(teamPicks, DATA.species, DATA.labs ?? []);
+  const n: number = await dev.setTeam(plan);
+  log(`your team: ${n} slot(s) applied: ${plan.members.map((m) => `${m.digimonId} L${m.level}`).join(", ")}`);
+  return n > 0;
+}
+
+/** Model map, technique table and per-folder clip lists, read once each for the slot's animation line. */
+interface AnimJson { clips?: { index: number; present?: boolean }[] }
+interface TeamFiles { map: Record<string, string>; tech: Record<string, { clip?: number } | undefined> }
+let teamFiles: Promise<TeamFiles> | null = null;
+const clipListCache = new Map<string, Promise<number[]>>();
+function loadTeamFiles(): Promise<TeamFiles> {
+  teamFiles ??= Promise.all([
+    fetch("assets/battle/model_map.json").then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
+    fetch("assets/data/fight_tech_table.json").then((r) => (r.ok ? r.json() : {})).catch(() => ({})),
+  ]).then(([map, tech]) => ({ map, tech }));
+  return teamFiles;
+}
+function presentClips(folder: string): Promise<number[]> {
+  let p = clipListCache.get(folder);
+  if (!p) {
+    p = fetch(`assets/battle/models/${folder}/anim.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+      .then((a: AnimJson | null) => (a?.clips ?? []).filter((c) => c.present).map((c) => c.index));
+    clipListCache.set(folder, p);
+  }
+  return p;
+}
+async function slotClipLine(slot: number, plan: DevTeamPlan): Promise<string> {
+  const member = plan.members[slot];
+  if (!member) return "";
+  const profile: DigimonRecord | undefined = plan.profiles.find((p) => p.id === member.digimonId)
+    ?? DATA.species?.find((r) => r.id === member.digimonId);
+  if (!profile) return "";
+  const { map, tech } = await loadTeamFiles();
+  const folder = plan.folders.find(([name]) => name === profile.name)?.[1] ?? modelFolderFor(profile, map);
+  const present = folder ? await presentClips(folder) : [];
+  return clipWords(clipCountsFor(profile, folder, present, donorRow, tech));
+}
+
+function renderTeam(pane) {
+  pane.append(el("h2", {}, "Your team"));
+  pane.append(el("div", { className: "hint" },
+    "The 3 Digimon every battle started from this toolset uses. Type to search, then pick a name from the list: partners, evolved forms, ",
+    "enemy and boss species, and your saved Fusion Lab fusions. Kept in this browser and applied to the running game at once (no reload). ",
+    "A Digimon the game never let you play uses the nearest working stand-in; the line under the slot says which."));
+  const options: TeamOption[] = buildTeamOptions(DATA.species ?? [], DATA.labs ?? []);
+  const list = el("datalist", { id: "teamList" });
+  for (const o of options) list.append(el("option", { value: o.label }));
+  pane.append(list);
+  const labelOf = (p: TeamPick) => options.find((o) => o.kind === p.kind && o.key === p.key)?.label ?? "";
+  const notes: HTMLElement[] = [];
+  const status = el("div", { className: "hint" });
+  const refresh = async () => {
+    const { plan, notes: words } = buildTeam(teamPicks, DATA.species ?? [], DATA.labs ?? []);
+    for (let i = 0; i < notes.length; i++) {
+      const note = notes[i];
+      if (!note) continue;
+      note.textContent = words[i] ?? "";
+      const line = await slotClipLine(i, plan);
+      if (line) note.textContent = `${words[i] ?? ""} Animation: ${line}`;
+    }
+  };
+  teamPicks.forEach((pick, i) => {
+    const input = el("input", { type: "text", placeholder: "search a Digimon", value: labelOf(pick), style: "width:380px" });
+    input.setAttribute("list", "teamList");
+    const level = el("input", { type: "number", min: 1, max: 99, value: pick.level, style: "width:70px" });
+    const note = el("div", { className: "hint" });
+    notes.push(note);
+    const change = async () => {
+      const text = input.value.trim().toLowerCase();
+      const byName = options.filter((o) => o.name.toLowerCase() === text);
+      const opt = options.find((o) => o.label.toLowerCase() === text) ?? (byName.length === 1 ? byName[0] : undefined);
+      if (!opt) { note.textContent = "Not a name in the list yet: keep typing and pick one."; return; }
+      input.value = opt.label;
+      const next: TeamPick = { kind: opt.kind, key: opt.key, level: Math.min(99, Math.max(1, Math.round(Number(level.value)) || 5)) };
+      teamPicks[i] = next;
+      level.value = String(next.level);
+      localStorage.setItem(TEAM_STORAGE_KEY, JSON.stringify(teamPicks));
+      teamApplied = applyTeamNow();
+      const ok = await teamApplied;
+      status.textContent = ok ? "Saved and applied to the running game." : "Saved. It is applied when the game page is ready.";
+      await refresh();
+    };
+    input.addEventListener("change", change);
+    level.addEventListener("change", change);
+    pane.append(el("div", { className: "row" }, el("label", {}, `slot ${i + 1}`), input, el("label", {}, "level"), level), note);
+  });
+  pane.append(status);
+  void refresh();
 }
 
 // ── "Bosses & tamers": every scripted battle, one click, the opponent's whole party ──
@@ -204,6 +324,7 @@ function renderBossList(pane) {
         textContent: `${r.opponent} | ${places} | ${party} | screen ${r.screenId}` });
       b.title = r.speakers.length ? `speakers in the pre-fight scene: ${r.speakers.join(", ")}` : "";
       b.addEventListener("click", async () => {
+        await teamApplied;
         const ok = await startBossBattle(win().__dev, r, win().__mapInfo?.().id);
         log(`boss list: screen ${r.screenId} (${r.opponent}, ${r.party.length} Digimon) -> ${ok ? "started" : "no party for screen"}`);
       });
@@ -217,9 +338,9 @@ function renderBossList(pane) {
 
 // ── Fusion Lab bosses: the private file web/assets/data/fusion_lab_bosses.json (git-ignored) ──
 // Written by "Make boss" on web/fusion-lab.html. Absent = the section says so and nothing else
-// happens. A click fights the boss's body species first; when it falls it fuses (needs
-// F2 -> Extras -> "Fusion bosses" ticked, exactly like Millenniummon).
-function renderLabBosses(pane) {
+// happens. A click fights the boss as the fusion from the first frame (needs
+// F2 -> Extras -> "Fusion bosses" ticked).
+function renderLabBosses(pane: HTMLElement) {
   pane.append(el("h2", {}, "Fusion Lab bosses"));
   const box = el("div", { className: "hint" }, "loading…");
   pane.append(box);
@@ -227,7 +348,7 @@ function renderLabBosses(pane) {
     const rows = Object.values(j?.bosses ?? {}).filter(labBossValid);
     box.textContent = "";
     if (!rows.length) { box.textContent = "none yet (Fusion Lab: save a favourite, then Make boss)."; return; }
-    box.append(el("div", {}, "Needs F2 -> Extras -> Fusion bosses ticked. The body species fights first and fuses when it falls."));
+    box.append(el("div", {}, "Needs F2 -> Extras -> Fusion bosses ticked. The boss appears as the fusion from the start."));
     for (const rec of rows as LabBossRow[]) {
       const b = el("button", { className: "act", style: "display:block;width:100%;text-align:left;margin:2px 0",
         textContent: `${rec.displayName ?? rec.id} | ${rec.halves.join(" + ")} | L${rec.level} | ${rec.hp} HP` });
@@ -240,7 +361,8 @@ function renderLabBosses(pane) {
   });
 }
 
-function startLabBoss(rec) {
+async function startLabBoss(rec) {
+  await teamApplied;
   return win().__dev.startPartyBattle(labBossParty(rec), { mapId: win().__mapInfo?.().id });
 }
 
@@ -337,6 +459,7 @@ function selectStage(mapId) {
 function renderBattles() {
   const pane = $("pane-battles");
   pane.textContent = "";
+  renderTeam(pane);
   pane.append(el("h2", {}, "Start a battle"));
   pane.append(el("div", { className: "hint" },
     "Runs the game's own battle.start (the same call the field handoff and the battle lab use). ",
@@ -374,6 +497,7 @@ function renderBattles() {
   scrGo.addEventListener("click", async () => {
     const id = Number(scr.value);
     if (!id) return;
+    await teamApplied;
     const ok = await win().__dev.startScreenBattle(id, { mapId: win().__mapInfo?.().id });
     log(`startScreenBattle ${id} -> ${ok ? "started" : "no party for screen"}`);
   });
@@ -423,6 +547,7 @@ async function startBattle() {
   const arenaId = $("btArena").value ? Number($("btArena").value) : null;
   const techId = $("btTech").value ? Number($("btTech").value) : null;
   log(`startBattle ${enemyId} lv${enemyLevel}${arenaId ? " arena " + arenaId : ""}`);
+  await teamApplied;
   await win().__dev.startBattle({ enemyId, enemyLevel });
   if (!(await ensureBattle())) { log("battle did not become active"); return; }
   if (arenaId != null) applyArena(arenaId);

@@ -187,7 +187,9 @@ def part_groups(model, bone, parent):
     """{part name: (triangle mask, label)} from ~/dw3-knowledge/bodies.json roles (nothing model-specific).
     No bodies.json entry: one part 'body'."""
     try:
-        bl = {x["i"]: x for x in json.load(open(BODIES))["models"][model]["boneList"]}
+        sys.path.insert(0, os.path.expanduser("~/dw3-fusion/tools"))
+        import body_roles                         # B094: bodies.json with the arm and leg words the right way round (game rest pose)
+        bl = {x["i"]: x for x in body_roles.record(model)["boneList"]}
     except Exception:
         return {"body": (np.ones(len(bone), bool), "whole body")}, {}
 

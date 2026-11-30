@@ -15,7 +15,7 @@ import { effStats } from "../hit-results.js";
 import { itemForDropName } from "../../drop-item.js";
 import { battleMsgText } from "../../battlemsg-translated.js";
 import { winBattleRewards, paidParticipants } from "../progress.js";
-import type { BattleContext } from "../../types/battle.js";
+import type { BattleContext, FieldEncounterEnemy } from "../../types/battle.js";
 import type { BattleEndContext } from "./types.js";
 
 import type { EnemyRecord, BattleSkill, EnemyBattleRecord } from "../../types/battle.js";
@@ -51,6 +51,22 @@ async function loadFusionData() {
       mapId, x, y, rng: () => RAND_U16(), progressOrdinal: B.storyOrdinal(),
       entryKey: B.entryKey(),
     });
+  }
+// Every enemy this spot can roll: the same selection as pickEnemy, run once per slot of the zone's 8-slot pool with the slot
+  // number as the "random" word, so it draws NOTHING from the game's random stream (bug B051: the roll itself stays where it was).
+  function candidateEnemies(mapId: number | string, x: number = 0, y: number = 0): FieldEncounterEnemy[] {
+    if (!B.stageEncDB) return [];
+    const found = new Map<string, FieldEncounterEnemy>();
+    for (let slot = 0; slot < 8; slot++) {
+      const roll = pickEncounter({
+        stageDB: B.stageEncDB, fieldDB: B.fieldEncDB, gridDB: B.zoneGridDB,
+        mapId: String(mapId), x, y, rng: () => slot, progressOrdinal: B.storyOrdinal(),
+        entryKey: B.entryKey(),
+      });
+      const first = roll?.party?.[0] as FieldEncounterEnemy | undefined;
+      if (first && typeof first.name === "string" && !found.has(first.name)) found.set(first.name, first);
+    }
+    return [...found.values()];
   }
 // The encounter-rate level of the zone the player is standing in, for the field's
   // step counter (fieldstg driver fn 0x80092664 reads `*zoneArray[zone-1]`).
@@ -156,5 +172,5 @@ function enemyMp(eStats: { spt: number; }, level: number) {
       rewards: B.progressionDB?.battle_rewards,
     });
   }
-  return { loadFusionData, pickEnemy, encounterRateLevel, enemyToProfile, enemyHp, enemyMp, getPlayerProfile, trySteal, winRewards };
+  return { loadFusionData, pickEnemy, candidateEnemies, encounterRateLevel, enemyToProfile, enemyHp, enemyMp, getPlayerProfile, trySteal, winRewards };
 }

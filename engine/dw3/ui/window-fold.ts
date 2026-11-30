@@ -38,6 +38,8 @@
 // are not duplicates: this one is the executable contract, the other is the
 // drawing helper.
 
+import { noteMenuMoving } from "./menu-speed.ts";
+
 /** Field offsets of the four-word fold state, matching the original object. */
 export const FOLD_DURATION = 0x00;
 export const FOLD_DELTA = 0x04;
@@ -76,6 +78,7 @@ function divLo(a: number, b: number): number {
 export function windowFoldStart(mem: FoldMemory, obj: number, direction: number): void {
     const duration = mem.read32(obj + FOLD_DURATION) | 0;
     mem.write32(obj + FOLD_ACTIVE, 1);
+    noteMenuMoving();
     if ((direction | 0) !== 0) {
         mem.write32(obj + FOLD_VALUE, 0);
         mem.write32(obj + FOLD_DELTA, divLo(FOLD_FULL, duration));
@@ -96,13 +99,15 @@ export function windowFoldTick(mem: FoldMemory, obj: number): number {
     const value = (mem.read32(obj + FOLD_VALUE) + delta) | 0;
     mem.write32(obj + FOLD_VALUE, value);
     if (delta > 0) {
-        if (value < FOLD_FULL + 1) return 0; // slti value, 0x1001 (signed)
+        if (value < FOLD_FULL + 1) { noteMenuMoving(); return 0; } // slti value, 0x1001 (signed)
         mem.write32(obj + FOLD_VALUE, FOLD_FULL);
         mem.write32(obj + FOLD_ACTIVE, 0);
+        noteMenuMoving();       // the state that waited for this fold moves on next tick (and may start the next window)
         return 1;
     }
-    if (value >= 0) return 0; // bgez value (signed)
+    if (value >= 0) { noteMenuMoving(); return 0; } // bgez value (signed)
     mem.write32(obj + FOLD_VALUE, 0);
     mem.write32(obj + FOLD_ACTIVE, 0);
+    noteMenuMoving();
     return 1;
 }

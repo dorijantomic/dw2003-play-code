@@ -187,6 +187,8 @@ export interface FusionPartyEntry {
   size?: number;
   displayName?: string | null;
   fuseInto?: FusionBossRef | null;
+  /** the fusion is the opponent from the first frame (no body-first phase) */
+  fuseAtStart?: boolean;
 }
 
 /** A fusion skill row (fusion_skills.json): keyed in the skill map by its technique id. */

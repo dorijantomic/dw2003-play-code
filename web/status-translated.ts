@@ -73,6 +73,33 @@ const loadShared = (): Promise<PauseSharedData> => {
     return sharedPromise;
 };
 
+// The pause's text banks, fetched once per path: every open used to fetch all nine again (about 50 ms before the list could draw).
+const bankCache = new Map<string, Promise<Uint8Array>>();
+const loadBank = (path: string): Promise<Uint8Array> => {
+    let bank = bankCache.get(path);
+    if (!bank) {
+        bank = fetchBytes(path, DATA_LABEL);
+        bankCache.set(path, bank);
+        bank.catch(() => { bankCache.delete(path); });
+    }
+    return bank;
+};
+/** The nine text banks of one language, each a private copy (the session may keep or change its bytes). */
+async function loadBanks(shared: PauseSharedData, language: number): Promise<Map<number, Uint8Array>> {
+    const own = new Set(shared.manifest.banks.map((bank: { id: number }) => bank.id));
+    const dirs = new Map(shared.manifest.sharedBanks.map((entryRow: { offset: number; dir: string }): [number, string] => [entryRow.offset, entryRow.dir]));
+    return new Map(await Promise.all((ui as EngineUi).PAUSE_TEXT_BANK_OFFSETS.map(async (offset): Promise<[number, Uint8Array]> => {
+        const id = offset + language;
+        return [id, (await loadBank(own.has(id) ? `pause/${id}.bin` : `${dirs.get(offset)}/${id}.bin`)).slice()];
+    })));
+}
+/** Fetch the pause's data files and the text banks of one language ahead of the first open (quiet time after the load), so
+ *  opening the pause only builds the session. Failures are left for the open itself to report. */
+export function warmPauseData(languageByte: number = 2): Promise<void> {
+    const language = Number.isInteger(languageByte) && languageByte >= 0 && languageByte <= 6 ? languageByte : 2;
+    return loadShared().then((shared) => loadBanks(shared, language)).then(() => undefined, () => undefined);
+}
+
 /** The game's own text codec for the roster record's name (web/native-screen.js): a single
  *  byte 0x04+d is a digit, 0x0E+n a capital, 0x28+n a lower-case letter; anything else is
  *  the two-byte space 0x01,0x01. */
@@ -199,12 +226,7 @@ export function createStatusTranslated(sfx: PackedSfx | null = null, opts: Statu
             const selected = st._state?.languageByte;
             const language = typeof selected === "number" && Number.isInteger(selected) ? selected : 2;
             if (language < 0 || language > 6) throw new Error("Pause language index is invalid");
-            const own = new Set(shared.manifest.banks.map((bank: { id: number }) => bank.id));
-            const dirs = new Map(shared.manifest.sharedBanks.map((entryRow: { offset: number; dir: string }): [number, string] => [entryRow.offset, entryRow.dir]));
-            const banks = new Map(await Promise.all((ui as EngineUi).PAUSE_TEXT_BANK_OFFSETS.map(async (offset): Promise<[number, Uint8Array]> => {
-                const id = offset + language;
-                return [id, await fetchBytes(own.has(id) ? `pause/${id}.bin` : `${dirs.get(offset)}/${id}.bin`, DATA_LABEL)];
-            })));
+            const banks = await loadBanks(shared, language);
             if (!st._open || request !== st._request) return;
             // ETS item 9: `page` is one of the PAGES the line above just checked, and PAGES holds exactly the engine's PauseEntry ids
             st._session = new (ui as EngineUi).PauseRootSession(language, seed(st._state ?? {}, page as PauseEntry), {
@@ -229,6 +251,7 @@ export function createStatusTranslated(sfx: PackedSfx | null = null, opts: Statu
         st._homeOverlay = false;
         st._homeRow = row;
         st.open!(state, "home", onClose, true);
+        opts.homeOpened?.();
     };
     /** Re-open one translated page in the same pause, as the disc's screen
      *  manager does when the screen it handed over to comes back: the host
@@ -275,7 +298,7 @@ export function createStatusTranslated(sfx: PackedSfx | null = null, opts: Statu
         // The console's pages see a press one frame after it happens: on the disc every
         // pause page reacted exactly one frame later than these pages fed at once (182 of 182
         // timed presses, docs/research/ui/captures/pause-menu-robot-map-2026-09-29.md).
-        for (const frame of st._clock.advance(dt)) {
+        for (const frame of st._clock.advanceMenu(dt)) {
             session.tick(st._padLag, frame.tick);
             st._padLag = keys;
             if (session.finished()) {

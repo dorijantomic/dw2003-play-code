@@ -21,6 +21,9 @@
 // (the reveal mask + shader put into the globe's material), an area new since the last open fades in on the first draw;
 // only visited places' icons show (your own always), and the zoom only goes into those (setReveal, iconShown).
 import * as THREE from "./lib3d/three.module.js";
+import { emptyGpuTexture, nextAnimationFrame, uploadInPieces } from "./world-globe-upload.js";
+import { backgroundTurn } from "./background-gate.js";
+import type { UploadReport } from "./world-globe-upload.js";
 import type { Color, Mesh, SpriteMaterial, Texture } from "./lib3d/three.module.js";
 import type {
     GlobeCamera, GlobeGroup, GlobeRenderer, GlobeShaderSource, GlobeSprite, GlobeThreeScene, GlobeUniform,
@@ -87,7 +90,8 @@ export interface GlobeIconSheet {
 /** The two continents' tables, the globe picture, the disc's marker records and the two icon sheets. */
 export interface GlobeAssets {
     continents: GlobeContinent[];
-    image: HTMLImageElement;
+    /** the globe picture, decoded off the main thread with its rows bottom first (what the texture upload wants), see loadGlobeTexture */
+    image: ImageBitmap;
     records: GlobeMarkerRecord[];
     sheets: Record<GlobeServer, GlobeIconSheet>;
     /** the HD picture of each shown clip that loaded (a missing clip draws its disc art) */
@@ -110,6 +114,15 @@ async function loadHdIconImage(src: string): Promise<HTMLImageElement> {
     const im = await loadImage(src);
     if (!(im.naturalWidth > 0) || im.naturalWidth !== im.naturalHeight) throw new Error(`${src}: ${im.naturalWidth} x ${im.naturalHeight}, not square`);
     return im;
+}
+
+/** The globe picture, decoded by the browser off the main thread (createImageBitmap), so opening the globe never waits for a
+ *  PNG decode: rows top first as in the file (turning it over here, imageOrientation "flipY", cost a 17 - 28 ms frame; the upload
+ *  turns each slice over instead), no colour conversion (the texture upload asks for none either), opaque so no premultiply. */
+async function loadGlobeTexture(src: string): Promise<ImageBitmap> {
+    const r = await fetch(src);
+    if (!r.ok) throw new Error(`${src}: ${r.status}`);
+    return createImageBitmap(await r.blob(), { premultiplyAlpha: "none", colorSpaceConversion: "none" });
 }
 
 /** The reveal mask: its bytes must reach the GPU exactly (ids and weights, alpha included), so it is decoded with no
@@ -156,15 +169,15 @@ export function loadGlobeAssets(dir = GLOBE_ASSET_DIR, uiDir = GLOBE_UI_DIR, sta
         const hdP = Promise.all([continentsP, recordsP]).then(([cs, rs]) => loadHdIcons(shownIconClips(cs, rs), dir, loadHdIconImage));
         const [continents, image, records, asuka, amaterasu, hdIcons, revealMask] = await Promise.all([
             continentsP,
-            loadImage(`${dir}${GLOBE_TEXTURE}`),
+            loadGlobeTexture(`${dir}${GLOBE_TEXTURE}`),
             recordsP,
             loadIconSheet("asuka", uiDir),
             loadIconSheet("amaterasu", uiDir),
             hdP,
             loadRevealMask(`${dir}${REVEAL.maskFile}`),
         ]);
-        if (image.naturalWidth !== GLOBE_TEX_W || image.naturalHeight !== GLOBE_TEX_H)
-            throw new Error(`${GLOBE_TEXTURE}: ${image.naturalWidth} x ${image.naturalHeight}, expected ${GLOBE_TEX_W} x ${GLOBE_TEX_H}`);
+        if (image.width !== GLOBE_TEX_W || image.height !== GLOBE_TEX_H)
+            throw new Error(`${GLOBE_TEXTURE}: ${image.width} x ${image.height}, expected ${GLOBE_TEX_W} x ${GLOBE_TEX_H}`);
         return { continents, image, records, sheets: { asuka, amaterasu }, hdIcons, revealMask };
     })();
     assetsLoading = p;
@@ -173,8 +186,8 @@ export function loadGlobeAssets(dir = GLOBE_ASSET_DIR, uiDir = GLOBE_UI_DIR, sta
 }
 
 /** the baked texture as is, or scaled down onto a canvas when the GPU's texture limit is smaller */
-function globeTexture(image: HTMLImageElement, maxTex: number): { tex: Texture; w: number; h: number } {
-    if (image.naturalWidth <= maxTex) return { tex: new THREE.Texture(image), w: image.naturalWidth, h: image.naturalHeight };
+function globeTexture(image: ImageBitmap, maxTex: number): { tex: Texture; w: number; h: number } {
+    if (image.width <= maxTex) return { tex: new THREE.Texture(image), w: image.width, h: image.height };
     const c = document.createElement("canvas");
     c.width = maxTex; c.height = maxTex / 2;
     const g = c.getContext("2d");
@@ -257,6 +270,9 @@ export interface GlobeScene {
     texW: number;
     texH: number;
     maxTex: number;
+    /** send the globe picture to the GPU in small pieces, one slice per frame (resolves when it is all there; null = it was one
+     *  piece already) */
+    fill(): Promise<UploadReport | null>;
     /** put the "you are here" marker on a point (null hides it) */
     setHere(ll: LonLat | null): void;
     /** before a render: hide the icons past the horizon seen from `cam` (camera position), fade the ones near it */
@@ -279,21 +295,35 @@ export interface GlobeScene {
 const mistColour = (c: readonly [number, number, number]): Color =>
     new THREE.Color().setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
 
-export function buildGlobeScene(renderer: GlobeRenderer, assets: GlobeAssets): GlobeScene {
+/** The globe scene's build as steps: each `yield` ends one piece of main-thread work (3 - 16 ms), so a caller can let a frame pass
+ *  between pieces (buildGlobeSceneInFrames) or run them all at once (buildGlobeScene). */
+function* globeSceneSteps(renderer: GlobeRenderer, assets: GlobeAssets): Generator<void, GlobeScene, void> {
     const maxTex: number = renderer.capabilities.maxTextureSize;
     // ETS item 9: three.js defines position and scale on its objects with Object.defineProperties, which gives TypeScript no
     // types for them; the scene, camera and sprite built here are typed with them (web/types/world-globe-view.ts)
     const scene = new THREE.Scene() as GlobeThreeScene;
     const camera = new THREE.PerspectiveCamera(ZOOM.fovDeg, 1, 0.05, 100) as GlobeCamera;
     camera.position.set(3.2, 0, 0);
-    const { tex, w: texW, h: texH } = globeTexture(assets.image, maxTex);
-    tex.colorSpace = THREE.SRGBColorSpace;
+    // the picture goes up to the GPU in small pieces (fill(), web/world-globe-upload.ts); only a GPU with a texture limit under
+    // the picture's width takes the old one-piece path (a scaled canvas)
+    const anisotropy: number = renderer.capabilities.getMaxAnisotropy();
+    const inPieces = assets.image.width <= maxTex;
+    let tex: Texture, texW: number, texH: number;
+    if (inPieces) {
+        texW = assets.image.width; texH = assets.image.height;
+        tex = emptyGpuTexture(renderer, texW, texH, { flipped: false, sRGB: true, anisotropy });
+    } else {
+        ({ tex, w: texW, h: texH } = globeTexture(assets.image, maxTex));
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = anisotropy;
+        tex.generateMipmaps = true;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.needsUpdate = true;
+    }
     tex.wrapS = THREE.RepeatWrapping;               // the texture's left / right edge is longitude 180 (middle of Amaterasu)
-    tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-    tex.generateMipmaps = true;
-    tex.minFilter = THREE.LinearMipmapLinearFilter;
-    tex.needsUpdate = true;
+    yield;
     const globeGeo = new THREE.SphereGeometry(1, 192, 128), globeMat = new THREE.MeshBasicMaterial({ map: tex });
+    yield;
     // the reveal: the mask as is (read with texelFetch: no filter, no mipmaps, no flip: row 0 = north) and the mist shader
     const maskTex = new THREE.Texture(assets.revealMask);
     maskTex.flipY = false;
@@ -352,6 +382,7 @@ export function buildGlobeScene(renderer: GlobeRenderer, assets: GlobeAssets): G
         }
     }
     scene.add(icons);
+    yield;
 
     // "you are here": a sprite always faces the camera; its tip (bottom centre) stands on the place, a fixed share of the view tall
     const hereTex = hereTexture();
@@ -363,10 +394,11 @@ export function buildGlobeScene(renderer: GlobeRenderer, assets: GlobeAssets): G
     here.visible = false;
     scene.add(here);
 
-    renderer.initTexture(tex);
+    if (!inPieces) renderer.initTexture(tex);
     renderer.initTexture(maskTex);
     return {
         scene, camera, globe, icons, iconList, here, texW, texH, maxTex,
+        fill: () => (inPieces ? uploadInPieces(renderer, tex, assets.image, { flipped: false, sRGB: true, anisotropy }) : Promise.resolve(null)),
         setHere(ll: LonLat | null) {
             here.visible = ll !== null;
             if (!ll) return;
@@ -420,17 +452,44 @@ export function buildGlobeScene(renderer: GlobeRenderer, assets: GlobeAssets): G
     };
 }
 
+/** The globe scene, built in one go. */
+export function buildGlobeScene(renderer: GlobeRenderer, assets: GlobeAssets): GlobeScene {
+    const steps = globeSceneSteps(renderer, assets);
+    for (;;) {
+        const r = steps.next();
+        if (r.done) return r.value;
+    }
+}
+
+/** The globe scene, built a piece at a time with `nextFrame()` between the pieces, so no frame holds the whole build. */
+export async function buildGlobeSceneInFrames(renderer: GlobeRenderer, assets: GlobeAssets, nextFrame: () => Promise<void> = nextAnimationFrame): Promise<GlobeScene> {
+    const steps = globeSceneSteps(renderer, assets);
+    for (;;) {
+        const r = steps.next();
+        if (r.done) return r.value;
+        await nextFrame();
+    }
+}
+
 /** The pause MAP screen's globe (web/world-globe-book.js): one renderer on an offscreen canvas for the whole session (a new
- *  context per open makes Chrome drop old ones, maybe the battle's), the scene and the zoom (web/world-globe-zoom-view.js,
- *  its place pictures included) built per open and freed when the book shuts. */
+ *  context per open makes Chrome drop old ones, maybe the battle's). The scene and the zoom (web/world-globe-zoom-view.js) are
+ *  built ONCE, in the background: the files start loading and the picture decoding off the main thread when the pause list asks
+ *  `ensure()` (the MAP row's check), the texture goes up to the GPU in an idle moment, so an open only sets the reveal, your
+ *  place and the places, and a book that shuts keeps it all (the place pictures too) for the next open. */
 export interface GlobeStage extends GlobeStageLike {
-    /** make the renderer now if there is none (sync); false = no GPU WebGL here (the MAP row then opens the disc's page) */
+    /** make the renderer now if there is none (sync) and start building the scene in the background; false = no GPU WebGL here
+     *  (the MAP row then opens the disc's page) */
     ensure(): boolean;
     /** the GPU's name, once the renderer is made */
     gpu(): string | null;
     /** the zoom's last state and the maps its picture cache holds (checks) */
     zoomState(): ZoomState | null;
     heldPictures(): string[];
+    /** is the scene built and kept (checks)? */
+    built(): boolean;
+    /** the pause list is up and the MAP row will open the globe: once the scene is built, also load and upload your place's
+     *  picture (the first zoom then finds it in) */
+    prefetch(here: GlobeHereInput, places: GlobePlacesInput): void;
 }
 
 /** The largest offscreen size the stage renders at (px wide). */
@@ -442,79 +501,149 @@ function seaColours(continents: readonly GlobeContinent[]): Record<GlobeServer, 
     return { asuka: of("asuka"), amaterasu: of("amaterasu") };
 }
 
+/** What the stage keeps once built: the picture files and the scene with its zoom. */
+interface KeptGlobe {
+    assets: GlobeAssets;
+    built: GlobeScene;
+    zoom: ZoomScene;
+}
+
 export function createGlobeStage(): GlobeStage {
     let canvas: OffscreenCanvas | HTMLCanvasElement | null = null, renderer: GlobeRenderer | null = null, gpuName: string | null = null;
-    let failed = false, status: GlobeStageStatus = "idle", built: GlobeScene | null = null, place: GlobePlace | null = null, token = 0;
-    let zoom: ZoomScene | null = null, places: GlobePlacesInput | null = null, home = -1, lastState: ZoomState | null = null;
+    let failed = false, status: GlobeStageStatus = "idle", place: GlobePlace | null = null, token = 0;
+    let kept: KeptGlobe | null = null, building: Promise<KeptGlobe> | null = null, buildFailed = false;
+    let urgent = false, wake: (() => void) | null = null, hint: { here: GlobeHereInput; places: GlobePlacesInput } | null = null;
+    let places: GlobePlacesInput | null = null, home = -1, lastState: ZoomState | null = null;
     let size = { w: 0, h: 0 };
     const t0 = typeof performance !== "undefined" ? performance.now() : 0;
     /** the screen a target's window shows */
     const screenOf = (i: number): TargetScreen | null => {
-        const t = zoom?.targets[i];
+        const t = kept?.zoom.targets[i];
         return t && places ? screenForTarget(t.key, places) : null;
     };
 
-    const ensure = (): boolean => {
-        if (renderer) return true;
-        if (failed) return false;
-        try {
-            canvas = typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(256, 128) : document.createElement("canvas");
-            const made = makeGlobeRenderer(canvas);
-            renderer = made.renderer; gpuName = made.gpu;
-            renderer.setPixelRatio(1);
-            renderer.outputColorSpace = THREE.SRGBColorSpace;
-            renderer.setClearColor(0x000000, 0);
-            return true;
-        } catch (e) {
-            console.warn("[world-globe] " + errText(e));
-            failed = true; canvas = null; renderer = null;
-            return false;
-        }
+    /** a spare moment for the next step of the build (at once when the book is already waiting for it) */
+    const whenIdle = (): Promise<void> => new Promise<void>((resolve) => {
+        if (urgent) { nextAnimationFrame().then(resolve, resolve); return; }      // asked for now: one step per frame
+        wake = resolve;
+        const calm = (): void => { void backgroundTurn().then(resolve); };   // then only when the game is calm (web/background-gate.ts)
+        if (typeof requestIdleCallback === "function") requestIdleCallback(calm, { timeout: 1500 });
+        else setTimeout(calm, 50);
+    });
+
+    /** the scene, built once: files first (the picture decodes off the main thread), then the texture upload in an idle moment,
+     *  then the zoom's objects in another */
+    const prepare = (): Promise<KeptGlobe> => {
+        if (kept) return Promise.resolve(kept);
+        if (building) return building;
+        const r = renderer;
+        if (!r) return Promise.reject(new Error("no renderer"));
+        const p = (async (): Promise<KeptGlobe> => {
+            const assets = await loadGlobeAssets();
+            await whenIdle();
+            const built = await buildGlobeSceneInFrames(r, assets);
+            await built.fill();         // the globe picture goes up in small pieces, one slice per frame
+            await whenIdle();
+            const zoom = buildZoomScene(r, built, { globeImage: assets.image, sea: seaColours(assets.continents) });
+            // the first draw's work (the texture upload, the shader compiles) happens now, in the background and small: one draw at
+            // 64 x 32, the zoom's shaders compiled in parallel, everything sent to the GPU
+            r.setSize(64, 32, false);
+            built.camera.aspect = 2; built.camera.updateProjectionMatrix();
+            size = { w: 64, h: 32 };
+            r.render(built.scene, built.camera);
+            r.getContext().flush();
+            await zoom.warm();
+            return { assets, built, zoom };
+        })();
+        building = p;
+        p.then((k) => { if (building === p) { kept = k; building = null; setTimeout(() => { loadOwnPicture(k, hint?.here ?? null, hint?.places ?? null); }, 1000); } }, () => { if (building === p) building = null; });
+        return p;
     };
 
-    const freeScene = (): void => {
-        zoom?.dispose(); zoom = null;
-        built?.dispose(); built = null;
+    /** your place's picture (its tiles decode off the main thread, then it goes up to the GPU) */
+    const loadOwnPicture = (k: KeptGlobe, here: GlobeHereInput | null, placesIn: GlobePlacesInput | null): void => {
+        if (!here || !here.server || !placesIn) return;
+        const key = placeKey(here.server, here.record);
+        const t = k.zoom.targets.find((x) => x.key === key);
+        const s = t ? screenForTarget(t.key, placesIn) : null;
+        if (s) k.zoom.pictures.get(s.map);
+    };
+
+    const ensure = (): boolean => {
+        if (!renderer) {
+            if (failed) return false;
+            try {
+                canvas = typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(256, 128) : document.createElement("canvas");
+                const made = makeGlobeRenderer(canvas);
+                renderer = made.renderer; gpuName = made.gpu;
+                renderer.setPixelRatio(1);
+                renderer.outputColorSpace = THREE.SRGBColorSpace;
+                renderer.setClearColor(0x000000, 0);
+            } catch (e) {
+                console.warn("[world-globe] " + errText(e));
+                failed = true; canvas = null; renderer = null;
+                return false;
+            }
+        }
+        // the pause list asks before the player picks MAP: start the files and the build now (once; a failed one waits for open())
+        if (!kept && !building && !buildFailed) {
+            prepare().catch((e: unknown) => { buildFailed = true; console.warn("[world-globe] " + errText(e)); });
+        }
+        return true;
+    };
+
+    /** what belongs to one open (the built scene stays) */
+    const resetOpen = (): void => {
         place = null; places = null; home = -1; lastState = null;
     };
 
     return {
         ensure,
         gpu: () => gpuName,
+        built: () => kept !== null,
+        prefetch(here: GlobeHereInput, placesIn: GlobePlacesInput) {
+            hint = { here, places: placesIn };
+            const k = kept;
+        if (k) setTimeout(() => { loadOwnPicture(k, here, placesIn); }, 1000);
+        },
         open(here: GlobeHereInput, placesIn: GlobePlacesInput, revealIn: GlobeReveal) {
             const mine = ++token;
-            freeScene();
+            resetOpen();
             if (!ensure()) { status = "failed"; return; }
             status = "loading";
-            loadGlobeAssets().then((assets) => {
+            urgent = true; buildFailed = false;
+            wake?.();
+            prepare().then((k) => {
                 if (mine !== token || !renderer) return;
-                built = buildGlobeScene(renderer, assets);
-                built.setReveal(revealIn, here.server ? { server: here.server, record: here.record } : null);
-                place = globePlace(assets.continents, here);
-                built.setHere(place ? place.lonLat : null);
-                zoom = buildZoomScene(renderer, built, { globeImage: assets.image, sea: seaColours(assets.continents) });
+                k.built.setReveal(revealIn, here.server ? { server: here.server, record: here.record } : null);
+                place = globePlace(k.assets.continents, here);
+                k.built.setHere(place ? place.lonLat : null);
                 places = placesIn;
                 const key = here.server ? placeKey(here.server, here.record) : null;
-                home = key ? zoom.targets.findIndex((t) => t.key === key) : -1;
+                home = key ? k.zoom.targets.findIndex((t) => t.key === key) : -1;
                 status = "ready";
+                // your place's picture loads in the background now (tiles decode off the main thread), so the first zoom finds it in
+                const own = screenOf(home);
+                if (own) k.zoom.pictures.get(own.map);
             }).catch((e: unknown) => {
                 if (mine !== token) return;
                 console.warn("[world-globe] " + errText(e));
-                freeScene();
+                resetOpen();
                 status = "failed";
             });
         },
         status: () => status,
         place: () => place,
-        targets: () => zoom?.targets ?? [],
+        targets: () => (status === "ready" ? kept?.zoom.targets ?? [] : []),
         home: () => home,
-        shown: (i: number) => built?.iconShown(i) ?? false,
+        shown: (i: number) => (status === "ready" ? kept?.built.iconShown(i) ?? false : false),
         want(i: number) {
             const s = screenOf(i);
-            return !!(s && zoom && zoom.pictures.get(s.map));
+            return !!(s && kept && kept.zoom.pictures.get(s.map));
         },
         draw(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, view: ZoomView) {
-            if (status !== "ready" || !built || !zoom || !renderer || !canvas || !(w > 0) || !(h > 0)) return false;
+            if (status !== "ready" || !kept || !renderer || !canvas || !(w > 0) || !(h > 0)) return false;
+            const { built, zoom } = kept;
             const m = ctx.getTransform();
             const sx = Math.hypot(m.a, m.b) || 1;
             const pw = Math.max(64, Math.min(MAX_RENDER_W, Math.round(w * sx)));
@@ -535,10 +664,10 @@ export function createGlobeStage(): GlobeStage {
             return true;
         },
         zoomState: () => lastState,
-        heldPictures: () => zoom?.pictures.held() ?? [],
+        heldPictures: () => kept?.zoom.pictures.held() ?? [],
         close() {
             token++;
-            freeScene();
+            resetOpen();
             status = "idle";
         },
     };

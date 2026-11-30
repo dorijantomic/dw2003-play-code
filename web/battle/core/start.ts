@@ -8,12 +8,13 @@ import {
   emptyStatusEventPool,
 } from "../../vendor/engine.js";
 import { ST } from "../messages.js";
+import { techIdsOf, warmBodiesEarly, warmEffectSheetsFor } from "./effect-warm.js";
 import { effectiveSpd } from "../plans.js";
 import { markFormTaken, battleKindOf, partyEntriesWithSize, giantModeOn } from "../form-blast.js";
 import type { BattleStartArgs, StartPartyOptions, StartScreenOptions } from "./types.js";
 import { emit as emitGameEvent } from "../../gameEvents.js";
-import { fusionEnabled, partyEntriesFor } from "../../fusion.js";
-import type { BattleContext, EnemyBattleRecord, PlayerRecord } from "../../types/battle.js";
+import { fusionBossFor, fusionEnabled, partyEntriesFor } from "../../fusion.js";
+import type { BattleContext, EnemyBattleRecord, EnemyRecord, PlayerRecord } from "../../types/battle.js";
 import type { BattleWinResult, BattleEndContext } from "./types.js";
 import type { FieldEncounterEnemy, EngineUi } from "../../types/battle.js";
 
@@ -177,6 +178,13 @@ async function start({ enemyId, enemyLevel, enemyHp: realHp, enemyMp: realMp, pa
       // original's build arm: both bars start on the live HP with no tween.
       _hudClock: 0,
     };
+    // A Fusion Lab boss fought as the fusion from the first frame (Dev Toolset): the lead entry carries
+    // fuseAtStart and fuseInto, so the same record swap the body-falls fusion makes is made now.
+    const lead = partyEntries[0];
+    if (lead?.fuseAtStart === true) {
+      const boss = fusionBossFor(lead.fuseInto, B.fusionBossesDB);
+      if (boss) B.fuseIntoBoss(B.battle, boss, { atStart: true });
+    }
     // F0x800A69F0's setup call for the lead (wfightmn's setup F0x800a66b0 runs
     // it): byte 6 of position 0's word, plus byte 7 + the equipped row carrying
     // the form the lead fights in. This is the mark the report's DVEXP scan
@@ -226,8 +234,33 @@ async function start({ enemyId, enemyLevel, enemyHp: realHp, enemyMp: realMp, pa
 
     // Grow the canvas to fullscreen BEFORE creating the offscreen (it sizes to canvas).
     B.enterBattleFullscreen();
+    // The effect sheets of this fight are made off the main thread now, long before the first impact (bug B046)
+    void warmEffectSheetsFor(
+      (B.battle.playerRecords ?? [B.battle.player]).map((r) => r?.profile),
+      B.fightTechDB,
+      [B.battle.enemy?.eStats],
+    ).catch(() => {});
     // Kick off 3D renderer asynchronously (textures load in background)
     B._init3DRenderer(B.battle);
+  }
+// The encounter is triggered and the field hand-off is still playing: load the bodies and start the effect sheets of every enemy
+  // this spot can roll now, so they are ready when the fight opens (bug B049; startParty's own call then finds them prepared).
+  // Nothing here draws a random number: the roll itself is made by startRandom at the end of the hand-off, as it always was (B051).
+  async function prewarmFight(mapId: number | string, x: number, y: number): Promise<void> {
+    await B.loadData();
+    const enemies = B.candidateEnemies(mapId, x, y)
+      .map((entry) => B.enemiesDB?.[entry.name])
+      .filter((e): e is EnemyRecord => !!e);
+    const state = B.getState();
+    const lead = B.getPlayerProfile(state);
+    if (!enemies.length || !lead) return;
+    const records = B.buildPlayerRoster(state).map((member, index: number) => B.buildPlayerRecord(member, index === 0 ? lead.id : null));
+    await warmEffectSheetsFor(records.map((r) => r?.profile), B.fightTechDB, enemies);
+    await warmBodiesEarly(
+      String(lead.name ?? ""),
+      enemies.map((e) => ({ name: String(e.digimon_id ?? ""), techs: techIdsOf([e]) })),
+      resolveModelFolder,
+    );
   }
 // Start a random encounter for (mapId, player x,y). Returns true if a battle started,
   // false when the authentic roll lands on an empty slot (no encounter this step). Wild
@@ -294,10 +327,11 @@ async function start({ enemyId, enemyLevel, enemyHp: realHp, enemyMp: realMp, pa
       enemyStatScale: e.stat_scale ?? 16,
       ...(fusionOn && e.displayName != null ? { displayName: e.displayName } : {}),
       ...(fusionOn && e.fuseInto != null ? { fuseInto: e.fuseInto } : {}),
+      ...(fusionOn && e.fuseInto != null && e.fuseAtStart === true ? { fuseAtStart: true } : {}),
       size: e.size,
     })), giantModeOn(), 1);
     await start({ party: entries, screenId, mapId, onWin, onFlee, onLose });
     return true;
   }
-  return { swapPlayerModel, swapEnemyModel, musicForScreen, start, startRandom, partyForScreen, triggersForStage, startScreen, startParty };
+  return { swapPlayerModel, swapEnemyModel, musicForScreen, start, startRandom, prewarmFight, partyForScreen, triggersForStage, startScreen, startParty };
 }

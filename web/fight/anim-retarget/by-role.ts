@@ -25,6 +25,7 @@ import {
   shouldMirror,
 } from "./k16-rig.js";
 import { sample, shiftPlaylistEntry } from "./rig-basics.js";
+import { runToEnd, sliceDue } from "../../time-slice.js";
 import type { IdleSpan } from "./k16-rig.js";
 import type { RetargetBake, RetargetChannels, RetargetModel, RetargetRolePair } from "./types.js";
 
@@ -45,8 +46,17 @@ interface RoleBakeOpts {
  * end effectors solved by a bounded two-bone IK, joint limits applied. Same return shape as
  * bakeRetargetGeometry(). null when this pair has no bone map or no playable table.
  */
-export function bakeRetargetByRole(target: RetargetModel, source: RetargetModel, clip: number, { offset = 6000, mirror = null, ik = true, trace = null,
-  reach = "point", idleRoles = false, idleRange = null, rootNormalise = "auto" }: RoleBakeOpts = {}): RetargetBake | null {
+export function bakeRetargetByRole(target: RetargetModel, source: RetargetModel, clip: number, opts: RoleBakeOpts = {}): RetargetBake | null {
+  return runToEnd(bakeRetargetByRoleSteps(target, source, clip, opts));
+}
+
+/**
+ * The same bake as a generator (B053): it yields between frames whenever `sliceDue()` says the current step has used its time
+ * (web/time-slice.ts), so a SliceJob can spread it over several frames. Run to the end with no deadline it is the very same
+ * arithmetic in the very same order as before (bakeRetargetByRole above does exactly that).
+ */
+export function* bakeRetargetByRoleSteps(target: RetargetModel, source: RetargetModel, clip: number, { offset = 6000, mirror = null, ik = true, trace = null,
+  reach = "point", idleRoles = false, idleRange = null, rootNormalise = "auto" }: RoleBakeOpts = {}): Generator<void, RetargetBake | null, void> {
   const src = source?.actions?.[clip];
   if (!src || !src.ops?.length) return null;
   const T0 = rigOf(target), S0 = rigOf(source);
@@ -123,7 +133,7 @@ export function bakeRetargetByRole(target: RetargetModel, source: RetargetModel,
   //             shoulder aims the chain along the donor's hand DIRECTION, so the hand travels the donor's
   //             PATH instead of chasing a point this chain cannot reach. No interior-angle solve means no
   //             reach clamp and no bend-plane flip — which is what snapped Meramon's forearm 2.08 rad.
-  const pass = (reachMode: string) => {
+  const pass = function* (reachMode: string) {
   const rootKeys: number[][] = [];
   const keys = new Map<number, number[][]>();
   const prevKeys = new Map<number, number[]>();
@@ -132,6 +142,7 @@ export function bakeRetargetByRole(target: RetargetModel, source: RetargetModel,
   let ikClamped = 0, ikSolved = 0, jointsClamped = 0, pathFrames = 0;
 
   for (let s = lo; s <= hi; s++) {
+    if (sliceDue()) yield;
     const sp = k16Pose(source, s);
     const f = s + offset;
     const Wt: number[][][] = new Array(T.n).fill(null);
@@ -268,10 +279,10 @@ export function bakeRetargetByRole(target: RetargetModel, source: RetargetModel,
   const frames = hi - lo + 1;
   const solveBudget = Math.max(1, frames * Math.max(1, armPairs.length));
   let reachMode = reach === "path" ? "path" : "point";
-  let out = pass(reachMode);
+  let out = yield* pass(reachMode);
   const clampShare = out.ikClamped / solveBudget;
   if (reach === "auto" && armPairs.length && clampShare >= K16.reachSwitchShare) {
-    const alt = pass("path");
+    const alt = yield* pass("path");
     // keep the path bake only when it is MATERIALLY smoother (>= 20 %): a switch for noise would trade
     // the tuned point IK for nothing, and the point IK is what the K16 casts were measured with.
     if (k16WorstStep(alt.keys) <= k16WorstStep(out.keys) * 0.80) { out = alt; reachMode = "path"; }

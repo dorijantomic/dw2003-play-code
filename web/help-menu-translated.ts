@@ -95,7 +95,7 @@ export function createHelpMenuTranslated(sfx: PackedSfx | null = null) {
         // The press that opened the menu is still down: it is not a new press.
         if (!g._primed) { g._primed = true; g._pad!.update(held, 0); }
         try {
-            for (const frame of g._clock!.advance(dt)) {
+            for (const frame of g._clock!.advanceMenu(dt)) {
                 const { pressed, repeated } = g._pad!.update(held, frame.tick);
                 const session: HelpMenuSession = g._session;
                 session.tick({ pressed, repeat: repeated });

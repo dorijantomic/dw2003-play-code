@@ -18,6 +18,7 @@ import os, sys, json, time
 HOME = os.path.expanduser("~")
 sys.path.insert(0, HOME + "/dw3-fusion/tools")
 import fuse  # noqa: E402
+import body_roles  # noqa: E402  (B094: bodies.json with the arm and leg chains the right way round)
 
 OUT = HOME + "/dw3-fusion/part_trust.json"
 BODIES = HOME + "/dw3-knowledge/bodies.json"
@@ -98,7 +99,7 @@ def judge_model(a, brec, arec):
 
 
 def main():
-    B = json.load(open(BODIES))["models"]
+    B = body_roles.models()      # B094: corrected arms / legs, not the raw bodies.json
     A = {}
     for e in json.load(open(ANATOMY)):
         if e.get("folder"): A.setdefault(e["folder"], e)

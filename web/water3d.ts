@@ -13,6 +13,7 @@ import * as THREE from "./lib3d/three.module.js";
 import { classSource } from "./mapclass.js";
 import { getSharedRenderer, sharedLost } from "./gl-shared.js";
 import type { WaterStage, WaterUniforms } from "./types/misc-game2.js";
+import { SliceJob, sliceDue, type SliceBuild } from "./time-slice.js";
 
 // The field view width is live: 320, or wider with F2 -> Screen -> Wide overworld (web/field-view.js).
 import { FIELD_VIEW_W as VIEW_W } from "./field-view.js";
@@ -34,7 +35,8 @@ const uniforms: WaterUniforms = {
     uRefl: { value: null },
     uReflOn: { value: 1 },
 };
-const stages = new Map<string, WaterStage | null>(); // stageId -> { mapTex, maskTex } | null
+const stages = new Map<string, WaterStage | null>(); // stageId -> { mapTex, maskTex } | null (absent while the build runs)
+const jobs = new Map<string, SliceJob<WaterStage | null>>();
 
 function ensureRenderer() {
     if (renderer && sharedLost()) return false;
@@ -162,11 +164,12 @@ export function waterPixelTest(stageId: string) {
     return (r: number, g: number, b: number) => isWater(r, g, b, greenMode);
 }
 
-function boxBlur(src: Uint8Array<ArrayBuffer>, W: number, H: number, rad: number) {
+function* boxBlur(src: Uint8Array<ArrayBuffer>, W: number, H: number, rad: number): SliceBuild<Uint8Array<ArrayBuffer>> {
     const tmp = new Float32Array(W * H);
     const out = new Uint8Array(W * H);
     const win = rad * 2 + 1;
     for (let y = 0; y < H; y++) {            // horizontal
+        if (sliceDue()) yield;
         let acc = 0;
         const row = y * W;
         for (let x = -rad; x <= rad; x++) acc += src[row + Math.min(W - 1, Math.max(0, x))]!;
@@ -176,6 +179,7 @@ function boxBlur(src: Uint8Array<ArrayBuffer>, W: number, H: number, rad: number
         }
     }
     for (let x = 0; x < W; x++) {            // vertical
+        if ((x & 15) === 0 && sliceDue()) yield;
         let acc = 0;
         for (let y = -rad; y <= rad; y++) acc += tmp[Math.min(H - 1, Math.max(0, y)) * W + x]!;
         for (let y = 0; y < H; y++) {
@@ -188,25 +192,28 @@ function boxBlur(src: Uint8Array<ArrayBuffer>, W: number, H: number, rad: number
 
 // clsImg decides WHERE the water is (the base map for a day/night variant);
 // the shader draws it over mapImg, the map on screen, so it keeps that palette.
-function buildStage(stageId: string, mapImg: HTMLImageElement, clsImg: HTMLImageElement) {
+function* buildStage(stageId: string, mapImg: HTMLImageElement, clsImg: HTMLImageElement): SliceBuild<WaterStage | null> {
     const W = mapImg.naturalWidth, H = mapImg.naturalHeight;
     const cv = document.createElement("canvas");
     cv.width = W; cv.height = H;
     const cx = cv.getContext("2d", { willReadFrequently: true });
     cx!.drawImage(clsImg, 0, 0);
     const data = cx!.getImageData(0, 0, W, H).data;
+    if (sliceDue()) yield;
     const raw = new Uint8Array(W * H);
     let count = 0;
     const greenMode = GREEN_WATER_STAGES.has(stageId);
     for (let i = 0, p = 0; p < W * H; p++, i += 4) {
+        if ((p & 32767) === 0 && sliceDue()) yield;
         if (isWater(data[i], data[i + 1], data[i + 2], greenMode)) { raw[p] = 255; count++; }
     }
     // ignore specks: need at least ~0.4% of the map to be water
     if (count < W * H * 0.004) return null;
-    const mask = boxBlur(boxBlur(raw, W, H, 2), W, H, 2);   // soft shoreline
+    const mask = yield* boxBlur(yield* boxBlur(raw, W, H, 2), W, H, 2);   // soft shoreline
     // for the reflection: how far each water pixel is below the nearest shore pixel above it
     const refl = new Uint8Array(W * H);
     for (let x = 0; x < W; x++) {
+        if ((x & 15) === 0 && sliceDue()) yield;
         let land = -1;
         for (let y = 0; y < H; y++) {
             const q = y * W + x;
@@ -228,6 +235,8 @@ function buildStage(stageId: string, mapImg: HTMLImageElement, clsImg: HTMLImage
     mapTex.generateMipmaps = false;
     mapTex.flipY = false;
     mapTex.needsUpdate = true;
+    // the three textures reach the GPU one per step, not all inside the first frame that draws the water
+    for (const t of [reflTex, maskTex, mapTex]) { if (sliceDue()) yield; renderer?.initTexture(t); }
     console.log(`water3d: ${stageId} -> ${(100 * count / (W * H)).toFixed(1)}% water`);
     return { mapTex, maskTex, reflTex, maskData: mask, W, H };
 }
@@ -240,9 +249,16 @@ export function renderWater(stageId: string, mapImg: HTMLImageElement | null | u
     if (renderer.domElement.width !== VIEW_W * PX || renderer.domElement.height !== VIEW_H * PX) renderer.setSize(VIEW_W * PX, VIEW_H * PX, false);
     let st = stages.get(stageId);
     if (st === undefined) {
-        const cls = classSource(stageId, mapImg);
-        if (!cls) return null;                 // variant list / base map still loading
-        st = buildStage(stageId, mapImg, cls);
+        let job = jobs.get(stageId);
+        if (!job) {
+            const cls = classSource(stageId, mapImg);
+            if (!cls) return null;                 // variant list / base map still loading
+            job = new SliceJob(buildStage(stageId, mapImg, cls));
+            jobs.set(stageId, job);
+        }
+        if (!job.step()) return null;              // built in small pieces over the next frames; the plain map draws meanwhile
+        jobs.delete(stageId);
+        st = job.result ?? null;
         stages.set(stageId, st);
     }
     if (!st) return null;

@@ -74,6 +74,8 @@ export interface StatusTranslatedOpts {
   map?: (state: WalkerState) => any | null;
   /** true when OPTIONS > Map screen should open the World Globe instead of the disc's page */
   newMapScreen?: () => boolean;
+  /** the pause home list was just opened (the game starts the World Globe's background build here when MAP opens it) */
+  homeOpened?: () => void;
   /** open a book (the GLOSSARY / OPTIONS browser) on a row */
   onBook?: (book: string, row: number) => void;
   /** hand off to the walker's own screen for a card folder / deck choice */

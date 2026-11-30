@@ -13,6 +13,7 @@ export {
   CAST_GATE,
   MOTION_KIT,
   applyCastBake,
+  applyCastBakeSteps,
   bakeRetarget,
   castGate,
   handPoint,

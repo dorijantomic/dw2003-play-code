@@ -82,8 +82,8 @@ function selectType(t) {
     rec.records.map((r, i) =>
       `rec${i}: mask=0b${r.mask.toString(2)} stride=${r.stride} dur=${r.duration} frames=${r.frames.length}`).join("\n") +
     `\nop10 sound: 0x${(manifest.op10_sounds[String(t)] ?? 0).toString(16)}`;
-  const img = images[String(rec.arch)];
-  document.getElementById("sheet").src = img ? img.src : "";
+  // the sheets are bitmaps now (no .src): show the file the archive names
+  document.getElementById("sheet").src = arch?.sheet ? `assets/battle/effects/${arch.sheet}` : "";
 }
 
 function play(t) {

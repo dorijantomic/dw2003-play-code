@@ -26,7 +26,8 @@ interface SkelModel {
 
 const _skelCache = new Map(); // folder → Promise<model|null>
 
-export async function loadSkeletalModel(folder: string) {
+/** slotMap: false = do not ask for slot_map.json (a model that cannot have one, e.g. a Fusion Lab build); the model viewer passes it. */
+export async function loadSkeletalModel(folder: string, opts: { slotMap?: boolean } = {}) {
   if (!folder) return null;
   if (_skelCache.has(folder)) return _skelCache.get(folder);
   const base = `assets/battle/models/${folder}`;
@@ -57,7 +58,7 @@ export async function loadSkeletalModel(folder: string) {
       }
       anim.mirrorBones = mirrorBones;
 
-      const slotMapRaw = await fetch(`${base}/slot_map.json`)
+      const slotMapRaw = opts.slotMap === false ? null : await fetch(`${base}/slot_map.json`)
         .then(r => r.ok ? r.json() : null)
         .catch(() => null);
       anim.slotMap = slotMapRaw ? slotMapRaw.bones : null;

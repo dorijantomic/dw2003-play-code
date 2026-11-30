@@ -246,6 +246,7 @@ async function frameReady(f, ms = 30000) {
     const w = f.contentWindow;
     if (w && w.__labOpen && w.__state?.started && w.__uiC?.ready?.()) {
       if (f === pxFrame) w.__uiC.setEnabled(false);       // the pixel pane: look C off (a development hook, not saved)
+      else w.__uiC.setEnabled(true);                      // the look C pane: on, whatever the Authentic / HD Remaster setting says
       return true;
     }
     await sleep(200);

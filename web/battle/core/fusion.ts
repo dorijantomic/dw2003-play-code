@@ -1,4 +1,4 @@
-import { fusedRecord } from "../../fusion.js";
+import { bossStatRow, fusedRecord } from "../../fusion.js";
 import { initialActorTimeline, FormChangeProgram, DV_TASK_START_FRAME } from "../../vendor/engine.js";
 import { effectiveSpd } from "../plans.js";
 import { setFighterTint } from "../../battle3d.js";
@@ -29,7 +29,8 @@ export function makeFusion(B: BattleContext) {
    * is what the plate and the pages say, and the fused HP is the authored 2424 — never a
    * full heal of the player's side, and never the fallen body's own pool.
    */
-  function fuseIntoBoss(b: BattleState, boss: FusionBoss) {
+  function fuseIntoBoss(b: BattleState, boss: FusionBoss, opts: { atStart?: boolean } = {}) {
+    const atStart = opts.atStart === true;
     const en = b?.enemy;
     // A Fusion Lab part with no enemies.json row (a partner form) brings its own stat row in `boss.rows`.
     const bodyRow = B.enemiesDB?.[boss?.body] ?? boss?.rows?.[boss?.body] ?? null;
@@ -42,7 +43,7 @@ export function makeFusion(B: BattleContext) {
     // The body's own row with the fused attack, the two techniques and the AI rows on top;
     // its resistances, status bytes and drop stay the body's, because the fused fighter IS
     // that body.
-    const eStats = { ...bodyRow } as EnemyStatBlock;
+    const eStats = { ...bossStatRow(bodyRow, boss) } as EnemyStatBlock;
     eStats.attack = fused.attack;
     eStats.move_1 = fused.move_1;
     eStats.move_2 = fused.move_2;
@@ -71,6 +72,13 @@ export function makeFusion(B: BattleContext) {
     b._turnSeq = (b._turnSeq ?? 0) + 1;
     // One body only: once the fused fighter falls there is nothing left to fuse.
     if (b.party?.[b.partyIndex]) b.party[b.partyIndex]!.fuseInto = null;
+    // Opening as the fusion (a Fusion Lab boss from the Dev Toolset): there is no body to swap from and no
+    // "fuse!" page; the fight opens on the fusion, and _init3DRenderer draws fusedModelFolder.
+    if (atStart) {
+      en.fusedModelFolder = boss.modelFolder ?? null;
+      setFighterTint("enemy", boss.tint ?? null);
+      return;
+    }
     if (boss.transform === "whiteout") B.renderer3d?.whiteOut?.(20);
     setFighterTint("enemy", boss.tint ?? null);
     // A Fusion Lab boss is drawn as its own built model folder, not as a species name.

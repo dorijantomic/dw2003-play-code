@@ -6,6 +6,7 @@ import type { ActorAnimator } from "../fight/actor-animator.js";
 import type { createCameraRecord } from "../fight/battle-camera.js";
 import type { FaceBoxRow } from "../../engine/dw3/battle-camera.js";
 import type { EffectPlayer } from "../fight/effect-player.js";
+import type { EffectAssets } from "../fight/effect-sheets.js";
 import type { FightCoordinator } from "../fight/fight-coordinator.js";
 import type {
   Battle3dAABB,
@@ -539,7 +540,7 @@ export interface Battle3DContext {
   dvHome: () => any;
   eAABBLast?: Battle3dAABB | null;
   eBwm?: { mats: any[]; worldTrans: any[]; } | null;
-  effectAssets?: { manifest: any; images: Record<string, any>; } | null;
+  effectAssets?: EffectAssets | null;
   effectPlayer?: EffectPlayer | null;
   enemyAnim?: string;
   enemyAnim8r?: ActorAnimator | null;
@@ -702,6 +703,8 @@ export interface Battle3DContext {
   setEnemyAnim: (anim: string) => void;
   setEnemyAnimByTech: (techId: number, hooks: AnimHooks) => unknown;
   setEnemyDigimon: (folder: string) => void;
+  /** Stage `folder` like `bodyFolder` when it has no placement record of its own (a Fusion Lab model). */
+  aliasPlacement: (folder: string, bodyFolder: string) => void;
   setEnemyVisible: (visible: boolean) => void;
   setFaceCamVisible: (visible: boolean) => void;
   setFighterBaseIdle: (side: BattleSide, low: boolean) => void;

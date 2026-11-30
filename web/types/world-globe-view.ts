@@ -25,8 +25,19 @@ export interface GlobeRendererCaps {
   maxTextureSize: number;
   getMaxAnisotropy(): number;
 }
+/** The renderer's public `state` (the GL state cache: binds and pixel storage go through it so its copy stays true) and
+ *  `properties` (the GL objects it made for a texture); the JS build gives them no types. */
+export interface GlobeRendererInternals {
+  state: {
+    activeTexture(unit: number): void;
+    bindTexture(target: number, texture: WebGLTexture | null): void;
+    unbindTexture(): void;
+    pixelStorei(name: number, value: number | boolean): void;
+  };
+  properties: { get(object: object): { __webglTexture?: unknown } };
+}
 /** The WebGL renderer with them. */
-export type GlobeRenderer = THREE.WebGLRenderer & { capabilities: GlobeRendererCaps };
+export type GlobeRenderer = THREE.WebGLRenderer & { capabilities: GlobeRendererCaps } & GlobeRendererInternals;
 
 /** One shader uniform. */
 export interface GlobeUniform<T> {

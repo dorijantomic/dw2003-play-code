@@ -125,7 +125,8 @@ export function fallbackDonorReady() {
 
 // ── the donor plan's model data (A2) ────────────────────────────────────────────
 import { ANIM_DONOR_GAPS, donorRow, isGiant } from "./anim-donor-map.js";
-import { applyCastBake } from "./anim-retarget.js";
+import { applyCastBake, applyCastBakeSteps } from "./anim-retarget.js";
+import { runSliced } from "../time-slice.js";
 import { launchPointsFor, launchOps, homeLine } from "./launch-plan.js";
 import { solveCast, solverEnabledFor } from "./anim-solver.js";
 // K22c: a generated DW2 motion on this body (web/fight/dw2-motion.js). OFF by default; every call
@@ -204,7 +205,8 @@ export async function prepareModelDonors(model: DonorScriptModel & CastFromDonor
     // Clip 5 is the BASIC ATTACK: a donor script of it that happens to carry a projectile sprite is still
     // a melee presentation, so it is never replaced by a cast body (K16; the ranged families 9/13 are).
     if (Number(clip) !== 5 && isRangedClip(Number(clip), script)) {
-      const bake = applyCastBake(model, anim, Number(clip));
+      // B053: the bake is ~100 ms of arithmetic; it runs in 5 ms steps with a turn given back between them (same numbers as the one-piece bake)
+      const bake = await runSliced(applyCastBakeSteps(model, anim, Number(clip)));
       if (bake) {
         if (!model.castBakes) model.castBakes = {};
         model.castBakes[Number(clip)] = bake;

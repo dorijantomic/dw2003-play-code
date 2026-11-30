@@ -562,6 +562,28 @@ export function createBattle3D(canvas: Battle3dCanvas, sfx = null, opts: Battle3
   // tools/extract_smdldata.py. Both fighters' slot positions come from their OWN
   // record: neither the distance nor the height is an arena constant.
   B$.placementTable = {};
+  // A fusion built outside the disc (a Fusion Lab model) has no record in that table, and with no record the
+  // fight opens with no camera shot, so nothing is drawn (B056). It is staged like its body species: its key
+  // reads the body's record. Kept here so it also lands when the table arrives after the model.
+  const placementAliases = new Map<string, string>();
+  const applyPlacementAliases = () => {
+    for (const [key, bodyKey] of placementAliases) {
+      const body = B$.placementTable![bodyKey];
+      if (!B$.placementTable![key] && body) B$.placementTable![key] = body;
+    }
+  };
+  // Re-seat whatever is already up on the (new) placement records.
+  const reseatPlacement = () => {
+    if (B$.playerAnim8r) B$.playerAnim8r.homeSlot = arenaSlotFor(B$.playerFolder, "player", B$.placementTable);
+    if (B$.enemyAnim8r)  B$.enemyAnim8r.homeSlot  = arenaSlotFor(B$.enemyFolder,  "enemy",  B$.placementTable);
+    for (const f of B$.extras!.values()) {   // (multiplayer fighters that loaded first)
+      if (f.anim8r) f.anim8r.homeSlot = arenaSlotFor(f.folder, f.side, B$.placementTable);
+      if (f.model && !f.patches) _setupExtraPatches(f);
+    }
+    if (B$.playerFolder && !B$.playerPatches) setupTexturePatches("player", B$.playerFolder);
+    if (B$.enemyFolder && !B$.enemyPatches) setupTexturePatches("enemy", B$.enemyFolder);
+    if (B$.introCamPending) applyArenaShot();
+  };
   // Animated texture patches: the CPU-side page and the variant selector, per fighter.
   B$.playerPatches = null;
   B$.playerPage = null;
@@ -578,16 +600,9 @@ export function createBattle3D(canvas: Battle3dCanvas, sfx = null, opts: Battle3
     .then((r) => (r.ok ? r.json() : null))
     .then((m) => {
       B$.placementTable = m?.models || {};
+      applyPlacementAliases();
       // A model can finish loading before this table does; re-seat whatever is already up.
-      if (B$.playerAnim8r) B$.playerAnim8r.homeSlot = arenaSlotFor(B$.playerFolder, "player", B$.placementTable);
-      if (B$.enemyAnim8r)  B$.enemyAnim8r.homeSlot  = arenaSlotFor(B$.enemyFolder,  "enemy",  B$.placementTable);
-      for (const f of B$.extras!.values()) {   // (multiplayer fighters that loaded first)
-        if (f.anim8r) f.anim8r.homeSlot = arenaSlotFor(f.folder, f.side, B$.placementTable);
-        if (f.model && !f.patches) _setupExtraPatches(f);
-      }
-      if (B$.playerFolder && !B$.playerPatches) setupTexturePatches("player", B$.playerFolder);
-      if (B$.enemyFolder && !B$.enemyPatches) setupTexturePatches("enemy", B$.enemyFolder);
-      if (B$.introCamPending) applyArenaShot();
+      reseatPlacement();
     })
     .catch(() => { B$.placementTable = {}; });
 
@@ -1048,6 +1063,13 @@ export function createBattle3D(canvas: Battle3dCanvas, sfx = null, opts: Battle3
                cull: { keptTri: arenaCullLog.kept, totalTri: arenaCullLog.total, sign: S.arenaCullSign, groups: arenaCullLog.groups } };
     },
     setEnemyDigimon,
+    aliasPlacement: (folder: string, bodyFolder: string) => {
+      const key = modelKeyFromFolder(folder), bodyKey = modelKeyFromFolder(bodyFolder);
+      if (key == null || bodyKey == null || key === bodyKey) return;
+      placementAliases.set(key, bodyKey);
+      applyPlacementAliases();
+      reseatPlacement();
+    },
     // (multiplayer many-vs-many, web/mpbattle.js)
     addFighter, removeFighter, clearFighters, setFighterLane, setFighterVisible, setFighterHurt, setMultiCamera,
     fighterAttack, fighterReact, fighterVictory, fighterTech, fighterAction, fightersReady, fightersBusy, getFighterScreen,
@@ -1496,7 +1518,23 @@ export {
   VERT_SRC, FRAG_SRC,
 };
 
+// Session-only name -> model folder pairs (the Dev Toolset's team panel registers a Fusion Lab fusion here);
+// they win over model_map.json, and nothing is ever registered in play.
+const _sessionFolders = new Map<string, string>();
+const _sessionBodies = new Map<string, string>();
+/** `bodyName` = the species the fusion is staged like (its disc placement record), see aliasPlacement. */
+export function registerModelFolder(digimonName: string, folder: string, bodyName?: string) {
+  _sessionFolders.set(canonicalModelName(digimonName), folder);
+  if (bodyName) _sessionBodies.set(canonicalModelName(digimonName), bodyName);
+}
+/** The body species a session-registered fusion is staged like, or null for any other name. */
+export function sessionBodyName(digimonName: string): string | null {
+  return _sessionBodies.get(canonicalModelName(digimonName)) ?? null;
+}
+
 export async function resolveModelFolder(digimonName: string) {
+  const session = _sessionFolders.get(canonicalModelName(digimonName));
+  if (session) return session;
   if (!_modelMap) {
     try {
       const r = await fetch("assets/battle/model_map.json");

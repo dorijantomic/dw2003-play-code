@@ -121,10 +121,11 @@ function dnaOrbsClear() { B$.dnaOrbs = null; }
     const last = Math.min(t, rec.frames.length - 1);
     for (let f = 0; f <= last; f++) {
       const row = rec.frames[f];
+      if (!row) continue;
       let k = 0;
-      for (let c = 0; c < 9; c++) if (rec.mask & (1 << c)) chans[c] = row[k++];
+      for (let c = 0; c < 9; c++) if (rec.mask & (1 << c)) chans[c] = row[k++] ?? chans[c] ?? 0;
     }
-    const [frame, clutShift, dx, dy, sx, sy, c6, c7, angle] = chans;
+    const [frame = 0, clutShift = 0, dx = 0, dy = 0, sx, sy, c6 = 0, c7 = 0, angle = 0] = chans;
     if (!sx || !sy || frame === 255) return null;
     return {
       type: Number(type),   // the real effect type, so effectLayer() classes it like the original (FRONT 1000-1002/1007, else MODELS = under at z -1)

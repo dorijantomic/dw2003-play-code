@@ -1,6 +1,6 @@
 {
- "total": 4528,
- "any": 859,
+ "total": 4506,
+ "any": 852,
  "files": {
   "engine/dw3/ui/folder-session.ts": {
    "errors": 1,
@@ -696,7 +696,7 @@
   },
   "web/fight/effect-player.ts": {
    "errors": 0,
-   "any": 7
+   "any": 6
   },
   "web/fight/firing-axis.ts": {
    "errors": 0,
@@ -753,10 +753,6 @@
   "web/fusion-forms.ts": {
    "errors": 13,
    "any": 0
-  },
-  "web/fusion-lab.ts": {
-   "errors": 22,
-   "any": 1
   },
   "web/fusion-loot.ts": {
    "errors": 1,
@@ -1300,7 +1296,7 @@
   },
   "web/types/battle3d.ts": {
    "errors": 0,
-   "any": 127
+   "any": 125
   },
   "web/types/battletag-translated.ts": {
    "errors": 0,
@@ -1327,10 +1323,6 @@
    "any": 3
   },
   "web/types/fightreport-translated.ts": {
-   "errors": 0,
-   "any": 3
-  },
-  "web/types/fusion-lab.ts": {
    "errors": 0,
    "any": 3
   },

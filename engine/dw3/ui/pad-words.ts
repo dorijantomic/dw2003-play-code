@@ -3,6 +3,7 @@
 // docs/research/ui/pad-input-service-behaviour-2026-08-21.md.
 import { consumeFieldTicks } from "../../systems/field-movement.ts";
 import { advanceFrameClock, frameDelta } from "../../systems/frame-clock.ts";
+import { MENU_FAST_MAX_TICKS, takeMenuMoving } from "./menu-speed.ts";
 
 /** PAL update boundaries and the region-normalized script/input clock.
  * UI-DISPLAY-TICK-CHAIN-2026-08-21,
@@ -26,19 +27,38 @@ export class MenuDisplayClock {
   private fraction = 0;
   private tick = 0;
 
+  /** One displayed frame: the display counter moves on and the shared clock publishes this frame's delta. */
+  private step(): { tick: number; delta: number } {
+    this.fraction += 0x133;
+    const next = Math.floor(this.fraction / 0x100);
+    this.tick = next;
+    advanceFrameClock();
+    return { tick: next, delta: frameDelta() };
+  }
+
   advance(seconds: number): Array<{ tick: number; delta: number }> {
     const due = consumeFieldTicks(this.elapsed, seconds);
     this.elapsed = due.accumulator;
     const ticks = [];
-    for (let i = 0; i < due.ticks; i++) {
-      this.fraction += 0x133;
-      const next = Math.floor(this.fraction / 0x100);
-      this.tick = next;
-      // One displayed frame: the shared clock publishes this frame's delta.
-      advanceFrameClock();
-      ticks.push({ tick: next, delta: frameDelta() });
-    }
+    for (let i = 0; i < due.ticks; i++) ticks.push(this.step());
     return ticks;
+  }
+
+  /**
+   * The frames a menu screen runs this browser frame: the due ones, plus more, one after the other, for as long as a window fold or
+   * wipe reports it is still moving (engine/dw3/ui/menu-speed.ts). The caller runs its session on each frame as it is handed out, so
+   * the animation's ticks all happen now and the screen is final when the browser draws. Nothing else (text, cursor, input) is sped up.
+   */
+  *advanceMenu(seconds: number): Generator<{ tick: number; delta: number }> {
+    let extra = 0;
+    for (const frame of this.advance(seconds)) {
+      takeMenuMoving();
+      yield frame;
+      while (takeMenuMoving() && extra < MENU_FAST_MAX_TICKS) {
+        extra++;
+        yield this.step();
+      }
+    }
   }
 }
 

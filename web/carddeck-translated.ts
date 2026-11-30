@@ -138,7 +138,7 @@ export function createCardDeckTranslated(sfx: PackedSfx | null = null, _options 
   deck.handleKey = (_key, state) => { if (state) deck._state = state; };
   deck.update = (dt) => {
     if (!deck._open || !deck._session || deck._error) return;
-    for (const frame of deck._clock!.advance(dt)) {
+    for (const frame of deck._clock!.advanceMenu(dt)) {
       deck._session.tick(deck._state?.keys ?? [], frame.tick);
       if (deck._session.finished()) { deck._finish!(); break; }
     }

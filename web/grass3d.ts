@@ -20,6 +20,7 @@ import { waterPixelTest } from "./water3d.js";
 import { classSource } from "./mapclass.js";
 import { getSharedRenderer, sharedLost } from "./gl-shared.js";
 import type { GrassBand, GrassStage } from "./types/misc-game2.js";
+import { SliceJob, sliceDue, type SliceBuild } from "./time-slice.js";
 
 // The field view width is live: 320, or wider with F2 -> Screen -> Wide overworld (web/field-view.js).
 import { FIELD_VIEW_W as VIEW_W } from "./field-view.js";
@@ -44,6 +45,7 @@ let uTime = { value: 0 };
 const uFeet = { value: Array.from({ length: 8 }, () => new THREE.Vector4(0, 0, 0, 0)) };
 const uGust = { value: new THREE.Vector2(0, 0) };
 let material: THREE.ShaderMaterial | null = null;
+const jobs = new Map<string, SliceJob<GrassStage>>();
 const stages = new Map<string, GrassStage | null>();    // stageId -> { bands: [{mesh, y0, y1}], count } | null
 
 function ensureRenderer() {
@@ -175,10 +177,12 @@ function pixelsOf(img: HTMLImageElement) {
 
 // clsImg decides WHERE grass goes (the base map for a day/night variant);
 // mapImg, the map on screen, decides what COLOUR each blade is.
-function buildStage(stageId: string, mapImg: HTMLImageElement, clsImg: HTMLImageElement) {
+function* buildStage(stageId: string, mapImg: HTMLImageElement, clsImg: HTMLImageElement): SliceBuild<GrassStage> {
     const W = mapImg.naturalWidth, H = mapImg.naturalHeight;
     const data = pixelsOf(clsImg);
+    if (sliceDue()) yield;
     const colorData = clsImg === mapImg ? data : pixelsOf(mapImg);
+    if (sliceDue()) yield;
     const rand = rng(stageId.split("").reduce((a: number, c: string) => a * 31 + c.charCodeAt(0), 7));
     const isGrass = STRICT_GRASS_STAGES.has(stageId) ? isGrassStrict : isGrassBase;
 
@@ -193,6 +197,7 @@ function buildStage(stageId: string, mapImg: HTMLImageElement, clsImg: HTMLImage
     const wsat = new Int32Array(SW * (H + 1));
     const isWaterPx = waterPixelTest(stageId);
     for (let y = 0; y < H; y++) {
+        if (sliceDue()) yield;
         let run = 0, wrun = 0;
         for (let x = 0; x < W; x++) {
             const o = (y * W + x) * 4;
@@ -230,6 +235,7 @@ function buildStage(stageId: string, mapImg: HTMLImageElement, clsImg: HTMLImage
         return [colorData[o], colorData[o + 1], colorData[o + 2]];
     };
     for (let cy = 0; cy < H; cy += CELL) {
+        if (sliceDue()) yield;
         for (let cxp = 0; cxp < W; cxp += CELL) {
             // a cell is grass only if its centre and two nearby probes all are
             const m = [sample(cxp + 2, cy + 2), sample(cxp, cy), sample(cxp + 4, cy + 4)];
@@ -282,10 +288,17 @@ export function renderGrass(stageId: string, mapImg: HTMLImageElement, camX: num
     if (renderer.domElement.width !== VIEW_W * PX || renderer.domElement.height !== VIEW_H * PX) renderer.setSize(VIEW_W * PX, VIEW_H * PX, false);
     let st = stages.get(stageId);
     if (st === undefined) {
-        const cls = classSource(stageId, mapImg);
-        if (!cls) return null;                 // variant list / base map still loading
-        st = buildStage(stageId, mapImg, cls);
-        if (!st.count) st = null;
+        let job = jobs.get(stageId);
+        if (!job) {
+            const cls = classSource(stageId, mapImg);
+            if (!cls) return null;                 // variant list / base map still loading
+            job = new SliceJob(buildStage(stageId, mapImg, cls));
+            jobs.set(stageId, job);
+        }
+        if (!job.step()) return null;              // built in small pieces over the next frames
+        jobs.delete(stageId);
+        const built = job.result;
+        st = built && built.count ? built : null;
         stages.set(stageId, st);
         console.log(`grass3d: ${stageId} -> ${st ? st.count : 0} blades`);
     }

@@ -188,7 +188,6 @@ interface Window {
   __quests: any;
   __replay: unknown;
   __reportNative: import("./fightreport-translated.js").FightReportScreen | null;
-  __reuseOut: unknown;
   __saveNative: unknown;
   __sc2Debug: { dragonflies: number; fishes: number; critters: number; devil: boolean; weed: boolean; breath: number; lamps: number; water: number; meadow: number; gust: boolean; };
   __sceneEd: import("./sceneEditor.js").SceneEditorState;

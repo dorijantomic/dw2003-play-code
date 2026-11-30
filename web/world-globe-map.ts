@@ -15,9 +15,9 @@ import type {
 
 /** the one sphere texture (equirectangular, both continents, sea and ice) and its size */
 export const GLOBE_TEXTURE = "two_continents.png";
-export const GLOBE_TEX_W = 8192;
-export const GLOBE_TEX_H = 4096;
-/** longitude one map's width covers (168 degrees): 3823 texture px for the 1176 px picture; 12 degree channels between */
+export const GLOBE_TEX_W = 4096;
+export const GLOBE_TEX_H = 2048;
+/** longitude one map's width covers (168 degrees): 1912 texture px (of 4096) for the 1176 px picture; 12 degree channels between */
 export const MAP_LON_SPAN = (168 * Math.PI) / 180;
 export const GLOBE_SERVERS: readonly GlobeServer[] = ["asuka", "amaterasu"];
 /** the longitude each continent is centred on */

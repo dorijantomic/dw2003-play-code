@@ -325,6 +325,8 @@ export interface EnemyBattleRecord extends Combatant {
   /** the raw enemies.json row (null for a legacy numeric enemy) */
   eStats: EnemyRecord | null;
   displayName: string | null;
+  /** the built model folder a Fusion Lab boss that opens as the fusion is drawn as (set by fuseIntoBoss) */
+  fusedModelFolder?: string | null;
   fightSkill: BattleSkill | null;
   level: number;
   mp: number;
@@ -541,7 +543,7 @@ export interface BattleContext {
   formOptionsFor: (rosterIndex: number, bb?: any) => any[];
   formPanelMemberSeed?: any;
   frozenGateLosesTurn: (b: BattleState) => boolean;
-  fuseIntoBoss: (b: BattleState, boss: FusionBoss) => void;
+  fuseIntoBoss: (b: BattleState, boss: FusionBoss, opts?: { atStart?: boolean }) => void;
   fusionBossesDB?: Record<string, FusionBoss> | null;
   fusionDataTried?: boolean;
   getPlayerProfile: (state: GameState) => any;
@@ -619,6 +621,10 @@ export interface BattleContext {
   startLossSession: (b: BattleState) => any;
   startParty?: any;
   startRandom: (mapId: number | string, x: number, y: number, onWin: any, onFlee: any, onLose: any) => Promise<boolean>;
+  /** the bodies and effect sheets of every enemy this spot can roll, made while the field hand-off plays (B049); draws no random number (B051) */
+  prewarmFight: (mapId: number | string, x: number, y: number) => Promise<void>;
+  /** every enemy this spot can roll, from the zone's 8 slots; draws no random number */
+  candidateEnemies: (mapId: number | string, x?: number, y?: number) => FieldEncounterEnemy[];
   startScreen?: any;
   statusEventQueueAdvance?: any;
   stepBattleOpening: (b: BattleState, dt: number) => void;

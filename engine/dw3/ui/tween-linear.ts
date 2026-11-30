@@ -23,6 +23,8 @@
 // reaches the target STRICTLY past it (target < value when rising, value <
 // target when falling) and clears active; otherwise 0.
 
+import { noteMenuMoving } from "./menu-speed.ts";
+
 export interface TweenLinearMemory {
     read32(addr: number): number;
     write32(addr: number, value: number): void;
@@ -46,6 +48,7 @@ export function tweenLinearStart(
     steps: number,
 ): void {
     if (from === to) return;
+    noteMenuMoving();
     const start = s32(from);
     const target = s32(to);
     const count = s32(steps);
@@ -75,14 +78,18 @@ export function tweenLinearTick(mem: TweenLinearMemory, obj: number): number {
         if (target < value) {
             mem.write32(obj + TWEEN_VALUE, target >>> 0);
             mem.write32(obj + TWEEN_ACTIVE, 0);
+            noteMenuMoving();
             return 1;
         }
+        noteMenuMoving();
         return 0;
     }
     if (value < target) {
         mem.write32(obj + TWEEN_VALUE, target >>> 0);
         mem.write32(obj + TWEEN_ACTIVE, 0);
+        noteMenuMoving();
         return 1;
     }
+    noteMenuMoving();
     return 0;
 }

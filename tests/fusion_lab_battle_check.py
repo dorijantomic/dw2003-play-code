@@ -38,9 +38,10 @@ out["enemy_rows_untouched"] = all("_form" not in r for r in en.values()) and fb.
 sys.path.insert(0, ROOT + "/tools")
 import fusion_lab_server as srv
 res = []
+analysed = {}      # one measurement per model for all 30 seeds (api_random only reads it)
 for seed in range(30):
     try:
-        r = srv.api_random(random.Random(seed))
+        r = srv.api_random(random.Random(seed), analysed)
     except ValueError as e:
         res.append({"seed": seed, "error": str(e)}); continue
     b = fb.battle_data(r["base"], r["ops"])

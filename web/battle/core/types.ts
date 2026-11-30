@@ -2,8 +2,9 @@
 // (see tools/rewrite/add-types.mjs). Nothing here is emitted — node's strip mode erases the
 // declarations — so this file must never hold runtime code.
 
-import type { EnemyAiMove, EnemyRecord } from "../../types/battle.js";
+import type { ElementNumbers, EnemyAiMove, EnemyRecord } from "../../types/battle.js";
 import type { PartnerStats } from "../../game/types.js";
+import type { FusionBossRef } from "../../types/rest-a.js";
 /** The bit of a digimon profile a DNA presentation needs: the model name it stages. */
 export interface DnaProfileName {
   name: string;
@@ -131,7 +132,9 @@ export interface BattlePartyEntry {
   /** authored name the plate shows instead of the body species (Fusion content) */
   displayName?: string | null | undefined;
   /** the fusion boss this entry fuses into (a boss record, or the name of one), cleared once it has happened */
-  fuseInto?: unknown;
+  fuseInto?: FusionBossRef | null | undefined;
+  /** the fusion is the opponent from the first frame (no body-first phase); a Fusion Lab boss started from the Dev Toolset */
+  fuseAtStart?: boolean | undefined;
   /** giant mode: the fighter scale */
   size?: number | undefined;
 }
@@ -190,6 +193,8 @@ export interface FusionBoss {
   /** a Fusion Lab part with no enemies.json row brings its own stat rows, and its own built model */
   rows?: Record<string, EnemyRecord>;
   modelFolder?: string;
+  /** a themed Fusion Lab boss fights with these resistances instead of its body's (tools/fusion_theme.py); the game divides by them */
+  resistances?: ElementNumbers;
 }
 
 // What start() is opened with: a scalars-only enemy, or a `party` of encounter entries fought

@@ -181,7 +181,7 @@ interface InnOpenArgs {
         if (!inn._open || inn._failed || !inn._session) return;
         inn.time += dt;
         try {
-            for (const frame of inn._clock!.advance(dt)) {
+            for (const frame of inn._clock!.advanceMenu(dt)) {
                 const session: InnSession = inn._session;
                 const pressed = inn._queued;
                 inn._queued = 0;

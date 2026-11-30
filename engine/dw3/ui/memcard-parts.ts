@@ -32,6 +32,8 @@
 // (see memcardTransitionTick): the arithmetic is translated, the GTE matrix helpers
 // and the GPU primitive are host boundaries, and the renderer paints the quad.
 
+import { noteMenuMoving } from "./menu-speed.ts";
+
 export interface PartsMemory {
     read8(addr: number): number;
     read16(addr: number): number;
@@ -173,6 +175,7 @@ export function memcardTransitionTick(mem: PartsMemory, obj: number, host: Memca
         const scale = (s32(mem.read32(obj + 0x8c)) + s32(mem.read32(obj + 0x78))) | 0;
         mem.write32(obj + 0x8c, scale);
         if (scale >= 0xf34) mem.write32(obj + 0x8c, 0xf33);
+        else noteMenuMoving();
     } else if (mode === 2) {
         if (mem.read32(obj + 0x78) === 0) mem.write32(obj + 0x78, Math.trunc(0x1000 / frames));
         const scale = (s32(mem.read32(obj + 0x8c)) + s32(mem.read32(obj + 0x78))) | 0;
@@ -180,7 +183,7 @@ export function memcardTransitionTick(mem: PartsMemory, obj: number, host: Memca
         if (scale >= 0x1001) {
             mem.write32(obj + 0x8c, 0x1000);
             mem.write32(obj + 0x68, 1);
-        }
+        } else noteMenuMoving();
     } else {
         return;
     }

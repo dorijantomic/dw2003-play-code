@@ -105,7 +105,7 @@ export function createPackSelectTranslated(sfx: PackedSfx | null = null) {
         if (!p._open) return;
         if (p._error) { p._finish!(); return; }
         if (!p._session) return;
-        for (const frame of p._clock.advance(dt)) {
+        for (const frame of p._clock.advanceMenu(dt)) {
             if (p._hold <= 0 && p._queue.length) {
                 p._press = p._queue.shift();
                 p._hold = PRESS_FRAMES;

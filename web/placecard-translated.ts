@@ -152,7 +152,7 @@ export function createPlaceCardTranslated() {
         const session = card._session;
         if (!session?.isActive() || card._failed) return;
         try {
-            for (const frame of card._clock.advance(dt)) {
+            for (const frame of card._clock.advanceMenu(dt)) {
                 session.tick(!card._held);
                 card._ticks++;
                 if (!session.isActive()) break;

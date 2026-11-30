@@ -23,6 +23,7 @@ import { questsCreditChallenge } from "./quests.js";
 import { installSocial, socialQuestDone, coopTry } from "./mpsocial.js";
 import { installMpBattle, mpbMessage, mpbPeerGone, mpbPeerAway, mpbPeerBack, mpbLinkLost, mpbLinkBack, mpbVisible } from "./mpbattle.js"; // EXPERIMENT: many-vs-many fights for multiplayer // EXPERIMENT: multiplayer chat, feed, inspect, trade
 import { installChat } from "./chat.js";
+import * as uiC from "./ui-c/index.js";
 import { ASSET_MODE_HD, assetMode, hideAssetModeChooser, installAssetCanvasDrawing, showAssetModeChooser } from "./assets.js";
 import { installPixelFilter } from "./gpu-pixel-filter.js";
 import { scriptIsStaged } from "./field-view.js";
@@ -44,7 +45,10 @@ import { encodeNativeScreenText } from "./native-screen.js";
 import { decodeNativeText } from "./native-screen-text.js";
 import { bindCardShopInventory } from "./cardshop-translated.js";
 import { loadCatalog, loadStarter, ensureStarterFolder, cards, persistCollection, catalog as cardCatalog } from "./cardstate.js";
-import { buildFightReportPages } from "./battle.js";
+import { buildFightReportPages, scaledHp, scaledMp } from "./battle.js";
+import { registerModelFolder } from "./battle3d.js";
+import { applyDevTeam } from "./devtools-team.js";
+import type { DevTeamPlan } from "./types/devtools-team.js";
 import { restoreWindowFill } from "./fullscreen.js";
 import type { BattleState } from './types/battle.js';
 import type { BlockEngagement } from "../engine/systems/block-actor.js";
@@ -125,6 +129,7 @@ import {
   viewCam,
   wideField,
   yesNoBox,
+  startGlobeInBackground,
 } from "./game/vars.js";
 import { currentMap, saveFieldLocation } from "./game/session.js";
 import {
@@ -168,6 +173,7 @@ import {
 import { dispatchInput } from "./game/input.js";
 import { padLoop } from "./game/update.js";
 import { devSnapshot } from "./game/draw-sprites.js";
+import { warmEffectSheetsWhenIdle } from "./fight/effect-sheets.js";
 import { init } from "./game/init.js";   // FLY row: quest zz_fly, visited towns only
 // The shapes this file reads off the untyped stores (state.manifest, scene casts, saved party stats, the shop file).
 interface ManifestMap { id: string; name?: string; }
@@ -189,6 +195,7 @@ installFxPanel(document.getElementById("stage"));
 if (HD_MAPS) loadTileIndex();
 // F2 Pixel filter (default off): EPX / MMPX / xBR. Authentic: the whole finished frame; HD Remaster:
 // each native image (sprites, effects, menus) before it is drawn (gpu-pixel-filter.js)
+uiC.setLook(assetMode() === ASSET_MODE_HD);   // the Authentic / HD Remaster setting is the look C switch
 installPixelFilter(document.getElementById("stage"), document.getElementById("game"), () => assetMode() === ASSET_MODE_HD);
 installPost2d(document.getElementById("stage"), document.getElementById("game") as HTMLCanvasElement | null);   // ETS item 9: the element with id "game" is the game canvas
 installMultiplayer({ stageEl: document.getElementById("stage"), defaultName: () => state.playerName || "Tamer" });
@@ -1270,6 +1277,7 @@ window.addEventListener("blur", () => state.keys.clear());
 window.__gamepadConnected = () => gamepad.isConnected();
 
 requestAnimationFrame(padLoop);
+warmEffectSheetsWhenIdle();   // the hit-spark sheet every attack draws, made off the main thread in idle time (bug B046)
 
  /**
  * The F2 panel's "Open ..." buttons call this. The F2 switches only ENABLE these screens; none opens
@@ -1328,6 +1336,17 @@ window.__dev = {
         party, opts.onWin ?? null, opts.onFlee ?? null, opts.onLose ?? null,
         { mapId: opts.mapId ?? currentMap().id },
     ),
+    // Dev Toolset "Your team": put the three party slots into the live state (web/devtools-team.ts).
+    // Resolves to the number of slots applied (0 = nothing changed). Dev page only; play never calls it.
+    setTeam: (plan: DevTeamPlan) => applyDevTeam(plan, {
+        state,
+        loadData: () => battle.loadData(),
+        species: (id: number) => battle.speciesRow(id),
+        register: (profile) => battle.registerDevDigimon(profile),
+        registerFolder: registerModelFolder,
+        hpOf: scaledHp,
+        mpOf: scaledMp,
+    }),
     // Play one stage event directly through the walker's own cutscene path.
     // Events normally fire from a controller (step VM / talk launcher / flag);
     // this bypasses the gate and plays the script, which is what a tester wants.
@@ -1350,6 +1369,6 @@ window.__dev = {
     get renderer() { return window.__battle3d ?? null; },
 };
 
-init().catch((err) => {
+init().then(() => { startGlobeInBackground(); }, (err) => {
     document.getElementById("loading")!.textContent = "Error: " + err.message;
 });

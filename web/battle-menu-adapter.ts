@@ -208,7 +208,7 @@ export function createBattleMenuAdapter(spec: BattleMenuAdapterSpec) {
         }
         const held = keys ? [...keys] : [];
         try {
-            for (const frame of r._clock.advance(dt)) {
+            for (const frame of r._clock.advanceMenu(dt)) {
                 r._session.tick(buttonsForTick(held), frame.tick);
                 r._ticks++;
                 const answered = spec.answer?.(r, r._session);

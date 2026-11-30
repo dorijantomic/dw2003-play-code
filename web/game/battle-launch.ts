@@ -133,6 +133,9 @@ export function triggerRandomEncounter(mapId: string, x: number, y: number) {
         return;
     if (coopReady()) { mpCoopRandom(mapId, x, y); return; }   // teamed up: two wild Digimon, and your partner can join
     if (window.__fx?.practice2v2) { mpPracticeRandom(mapId, x, y); return; }   // F2 -> Extras -> Practice 2 vs 2 (test, off by default)
+    // While the field hand-off plays (about 0.4 s) the bodies and effect sheets of every enemy this spot can roll are made, so
+    // they are ready when the fight opens (B049). No random number is drawn here: the roll is made when the hand-off ends (B051).
+    void battle.prewarmFight(mapId, x, y).catch(() => {});
     startFieldBattle(() =>
         battle.startRandom(mapId, x, y, (res: BattleWinResult) => presentVictory(res), null, gameOverToTitle));
 }

@@ -18,8 +18,10 @@ const CELL_W = 24, CELL_H = 2;
 const BLOCK = 4;             // resolution of the ground fill under a removed canopy
 import { FIELD_VIEW_W, FIELD_VIEW_PAD } from "./field-view.js";
 import type { TreeComp, TreeStage } from "./types/misc-game2.js";
+import { SliceJob, sliceDue, type SliceBuild } from "./time-slice.js";
 
-const stages = new Map();    // stageId -> built data | null (nothing to sway)
+const stages = new Map<string, TreeStage | null>();    // stageId -> built data | null (nothing to sway); absent while the build is still running
+const jobs = new Map<string, SliceJob<TreeStage | null>>();
 
 const isFoliage = (r: number | undefined, g: number | undefined, b: number | undefined) => g! > 40 && g! > r! * 1.06 && g! > b! * 1.06;
 
@@ -31,9 +33,10 @@ function pixels(img: HTMLImageElement) {
     return { cv, cx, data: cx!.getImageData(0, 0, cv.width, cv.height).data, w: cv.width, h: cv.height };
 }
 
-function build(stageId: string, fgImg: HTMLImageElement, baseImg: HTMLImageElement): TreeStage | null {
+function* build(stageId: string, fgImg: HTMLImageElement, baseImg: HTMLImageElement): SliceBuild<TreeStage | null> {
     const t0 = performance.now();
     const fg = pixels(fgImg), W = fg.w, H = fg.h;
+    if (sliceDue()) yield;
     if (baseImg.naturalWidth !== W || baseImg.naturalHeight !== H) return null;
     const d = fg.data;
 
@@ -42,12 +45,15 @@ function build(stageId: string, fgImg: HTMLImageElement, baseImg: HTMLImageEleme
     const comps: (TreeComp | null)[] = [null];                // [ { area, green, y0, y1 } ], index = blob id
     const stack: number[] = [];
     for (let s = 0, n = W * H; s < n; s++) {
+        if ((s & 8191) === 0 && sliceDue()) yield;
         if (id[s] || d[s * 4 + 3]! < 128) continue;
         const cid = comps.length;
         if (cid >= 65000) break;
         const c = { area: 0, green: 0, y0: H, y1: 0 };
         stack.length = 0; stack.push(s); id[s] = cid;
+        let pops = 0;
         while (stack.length) {
+            if ((++pops & 8191) === 0 && sliceDue()) yield;
             const i = stack.pop(), x = i! % W, y = (i! / W) | 0, o = i! * 4;
             c.area++; if (isFoliage(d[o], d[o + 1], d[o + 2])) c.green++;
             if (y < c.y0) c.y0 = y; if (y > c.y1) c.y1 = y;
@@ -69,6 +75,7 @@ function build(stageId: string, fgImg: HTMLImageElement, baseImg: HTMLImageEleme
     const cols = Math.ceil(W / CELL_W), rows = Math.ceil(H / CELL_H);
     const occ = new Uint8Array(cols * rows);
     for (let i = 0, n = W * H; i < n; i++) {
+        if ((i & 16383) === 0 && sliceDue()) yield;
         const o = i * 4;
         if (d[o + 3]! < 8) continue;
         const dest = id[i] && isTree[id[i]] ? tree.data : rest.data;
@@ -79,18 +86,24 @@ function build(stageId: string, fgImg: HTMLImageElement, baseImg: HTMLImageEleme
     const treeCv = mk(tree), restCv = mk(rest);
 
     // 3. fill the base picture under the removed canopies from the ground around them
+    if (sliceDue()) yield;
     const base = pixels(baseImg).data;
+    if (sliceDue()) yield;
     const bw = Math.ceil(W / BLOCK), bh = Math.ceil(H / BLOCK);
     const sum = new Float32Array(bw * bh * 3), cnt = new Uint16Array(bw * bh);
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    for (let y = 0; y < H; y++) {
+      if (sliceDue()) yield;
+      for (let x = 0; x < W; x++) {
         const i = y * W + x;
         if (mask[i] || base[i * 4 + 3]! < 128) continue;
         const b = ((y / BLOCK) | 0) * bw + ((x / BLOCK) | 0);
         sum[b * 3]! += base[i * 4]!; sum[b * 3 + 1]! += base[i * 4 + 1]!; sum[b * 3 + 2]! += base[i * 4 + 2]!; cnt[b]++;
+      }
     }
     const col = new Float32Array(bw * bh * 3), known = new Uint8Array(bw * bh);
     for (let b = 0; b < bw * bh; b++) if (cnt[b]! >= 3) { known[b] = 1; for (let k = 0; k < 3; k++) col[b * 3 + k] = sum[b * 3 + k]! / cnt[b]!; }
     for (let pass = 0; pass < 90; pass++) {              // grow the known colours inward
+        if (sliceDue()) yield;
         const add: number[] = [];
         for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
             const b = by * bw + bx;
@@ -108,22 +121,31 @@ function build(stageId: string, fgImg: HTMLImageElement, baseImg: HTMLImageEleme
         for (let k = 0; k < add.length; k += 4) { const b = add[k]; known[b] = 1; col[b! * 3] = add[k + 1]; col[b! * 3 + 1] = add[k + 2]; col[b! * 3 + 2] = add[k + 3]; }
     }
     const patch = new ImageData(W, H);
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    for (let y = 0; y < H; y++) {
+      if (sliceDue()) yield;
+      for (let x = 0; x < W; x++) {
         const i = y * W + x;
         if (!mask[i]) continue;
         const b = ((y / BLOCK) | 0) * bw + ((x / BLOCK) | 0), o = i * 4;
         // a little darker than the surroundings: it is the shade under a canopy
         patch.data[o] = col[b * 3]! * 0.78; patch.data[o + 1] = col[b * 3 + 1]! * 0.8; patch.data[o + 2] = col[b * 3 + 2]! * 0.78; patch.data[o + 3] = 255;
+      }
     }
     const out = { treeCv, restCv, patchCv: mk(patch), id, comps, isTree, occ, cols, rows, W, H };
     console.log(`treesway: ${stageId} -> ${comps.filter((c, i) => i && isTree[i]).length} canopies, ${treePx}px, built in ${Math.round(performance.now() - t0)}ms`);
     return out;
 }
 
-function get(stageId: string, fgImg: HTMLImageElement, baseImg: HTMLImageElement) {
-    let b = stages.get(stageId);
-    if (b === undefined) { b = build(stageId, fgImg, baseImg); stages.set(stageId, b); }
-    return b;
+function get(stageId: string, fgImg: HTMLImageElement, baseImg: HTMLImageElement): TreeStage | null {
+    const built = stages.get(stageId);
+    if (built !== undefined) return built;
+    let job = jobs.get(stageId);
+    if (!job) { job = new SliceJob(build(stageId, fgImg, baseImg)); jobs.set(stageId, job); }
+    if (!job.step()) return null;              // still being built in small pieces: the static layers draw as before
+    jobs.delete(stageId);
+    const out = job.result ?? null;
+    stages.set(stageId, out);
+    return out;
 }
 
 // the filler for the original canopy pixels, drawn over the base picture (under every sprite)
@@ -164,4 +186,4 @@ export function drawSwayingForeground(ctx: CanvasRenderingContext2D | null, stag
     }
     return true;
 }
-window.__treeSwayInfo = (id) => { const b = stages.get(id); return b ? { canopies: b.comps.filter((c: TreeComp | null, i: number) => i && b.isTree[i]).length } : b; };
+window.__treeSwayInfo = (id) => { const b = stages.get(id); return b ? { canopies: b.comps.filter((c: TreeComp | null, i: number) => i && b.isTree[i]).length } : undefined; };

@@ -17,6 +17,8 @@ import { effectiveMapScreen, mapScreenRoute } from "../world-globe-map.js";
 import { mapGlobeHere, mapGlobeReveal } from "../menu/pure.js";
 import { MS } from "../menu/state.js";
 import { globePlaces, parsePlaceMaps, parsePlaceScenes, parseWalkerMap } from "../world-globe-places.js";
+import type { GlobeHereInput } from "../types/world-globe-map.js";
+import type { GlobePlacesInput } from "../types/world-globe-zoom.js";
 import {
   screenIdForStage,
   carriesFolderBag,
@@ -43,7 +45,7 @@ import { cards, ownedCount } from "../cardstate.js";
 import { pauseExtraRows } from "../pause-extra-rows.js";
 import { questsPauseRow, questDone, questsPausePage } from "../quests.js";
 import { FLY_QUEST, flyCopiesOf, flyPlaces } from "../fly-points.js";
-import { createStatusTranslated } from "../status-translated.js";
+import { createStatusTranslated, warmPauseData } from "../status-translated.js";
 import { createLabTranslated } from "../lab-translated.js";
 import { createCardShopTranslated } from "../cardshop-translated.js";
 import { createCardAlbumTranslated } from "../cardalbum-translated.js";
@@ -54,6 +56,8 @@ import { mpbVisible, mpbKey } from "../mpbattle.js";
 import { isOpenAirMapName } from "../ambience.js";
 import { createFightReportTranslated } from "../fightreport-translated.js";
 import { createSaveTranslated } from "../save-translated.js";
+import { addBackgroundBusy, backgroundTurn } from "../background-gate.js";
+import { sliceJobsActive } from "../time-slice.js";
 import { createBattle } from "../battle.js";
 import { createFieldMoviePlayer } from "../field-movie.js";
 import { createInnTranslated } from "../inn-translated.js";
@@ -117,6 +121,22 @@ export const glossaryStage = createStage({
 // OPTIONS > GAME > Map screen: New = the World Globe (web/world-globe-book.js). One WebGL context for the session, made on the first
 // MAP press (the MAP row opens the disc's page when it cannot be made); the globe's scene is built per open and freed when it shuts.
 export const globeStage = createGlobeStage();
+/** every place's main screen and yours, from the game's tables (status_ui walker_map, the manifest, the scenes) */
+function globeBookPlaces(h: GlobeHereInput): GlobePlacesInput {
+    return globePlaces(parseWalkerMap(MS.UI), parsePlaceMaps(state.manifest.maps), parsePlaceScenes(state.scenes), h);
+}
+/** Once the game has loaded and stood idle a few seconds, the globe stage starts its background build (files, off-thread decode,
+ *  the texture sent to the GPU in small pieces), so MAP is long ready before the player can pick it. Where the globe is not used
+ *  (no GPU WebGL, or the disc's page chosen) nothing starts. */
+export function startGlobeInBackground(): void {
+    setTimeout(() => {
+        if (!statusOptions.newMapScreen()) return;
+        const h = mapGlobeHere(state);
+        globeStage.prefetch(h, globeBookPlaces(h));
+    }, 4000);
+    // The pause's data files and text banks come first, in a quiet moment, so the first open of the pause list only builds the session.
+    setTimeout(() => { void backgroundTurn().then(() => warmPauseData(state.languageByte ?? 2)); }, 2500);
+}
 /** The globe failed while its book was open: the book has shut and the disc's MAP page opens instead (openBook). */
 let globeFellBack = false;
 /** The reveal tier the globe showed at its last open (localStorage, so a rise while the game was shut still fades in);
@@ -145,7 +165,7 @@ export const books = createBookHost({
             stage: globeStage,
             here: () => mapGlobeHere(state),
             // every place's main screen and yours, from the game's tables (status_ui walker_map, the manifest, the scenes)
-            places: (h) => globePlaces(parseWalkerMap(MS.UI), parsePlaceMaps(state.manifest.maps), parsePlaceScenes(state.scenes), h),
+            places: globeBookPlaces,
             // the disc MAP page's reveal (story tier areas, visited flags); the areas new since the last open fade in
             reveal: () => {
                 const r = mapGlobeReveal(state, lastGlobeTier(), MS.UI, engineFlagSeen);
@@ -201,6 +221,13 @@ export const NO_WATER3D = new URLSearchParams(location.search).has("nowater3d");
 //   4x one (their map coordinates are native pixels; an HD picture is 4x as wide).
 export const HD_MAPS = assetMode() === ASSET_MODE_HD;
 
+// Background work (the globe build, web/background-gate.ts) waits while the game loads, builds a map, hands the field over to a
+// fight or fights: those moments keep the main thread to themselves.
+addBackgroundBusy(() => !state.started || battle.isActive() || !!state.wipe28 || fade.dir !== 0 || sliceJobsActive() > 0);
+/** When the pause list last opened: the list's own open (data, session, first draws) gets the frames to itself. */
+let pauseOpenedAt = -Infinity;
+const PAUSE_OPEN_QUIET_MS = 700;
+addBackgroundBusy(() => performance.now() - pauseOpenedAt < PAUSE_OPEN_QUIET_MS);
 export const mpIdle = () => state.started && !battle.isActive() && !cutscene.isActive() && !textbox.isOpen!() && !choice.isOpen!() && !state.menuOpen && fade.dir === 0 && !state.diveDemo && !state.wipe28;
 
 // The bubble itself is a second instance of the game's own conversation box, so it has the real
@@ -382,6 +409,16 @@ export const statusOptions = {
     // OPTIONS > GAME > Map screen: New makes the MAP row open the World Globe (web/world-globe-book.js) instead of the disc's page,
     // when the stage has a map and a GPU WebGL context can be made (else it is the disc's page). No pick = the mode decides (HD = New).
     newMapScreen: () => mapScreenRoute(effectiveMapScreen(window.__fx?.mapScreen, HD_MAPS), mapGlobeHere(state).server, globeStage.ensure) === "globe",
+    // The pause list is up: asking newMapScreen makes the globe stage build its renderer and start its scene in the background (files,
+    // off-thread decode, texture upload in idle time) when MAP opens the globe; a moment later so the list itself opens first.
+    homeOpened: () => {
+        setTimeout(() => {
+            if (!statusOptions.newMapScreen()) return;
+            const h = mapGlobeHere(state);
+            globeStage.prefetch(h, globeBookPlaces(h));
+        }, 300);
+        pauseOpenedAt = performance.now();
+    },
     // Extra rows on the pause list (after CARD FOLDERS): QUESTS, then the GLOSSARY and OPTIONS books while their dev switches are on.
     extraRows: () => pauseExtraRows({ quests: questsPauseRow(), fx: window.__fx, fly: questDone(FLY_QUEST) }),
     questsPage: () => questsPausePage(),

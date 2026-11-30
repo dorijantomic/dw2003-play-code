@@ -12,7 +12,7 @@
 // merges the authored skill, keeps a party entry's `fuseInto`, or tints a fighter.
 
 import type { FusionDefeatArgs } from "./battle/core/types.js";
-import type { BattleSkill } from "./types/battle.js";
+import type { BattleSkill, ElementNumbers, EnemyAiMove } from "./types/battle.js";
 
 import type { EnemyBattleRecord } from "./types/battle.js";
 import type { FusionBoss } from "./battle/core/types.js";
@@ -68,9 +68,9 @@ function enemyMpFor(row: FusionStatRow | null | undefined, level: number) {
  * Unlimited — into the picker at all: an action-3 row must exist or the technique can
  * never fire. A row set with no action-2 row gets its third row promoted instead.
  */
-export function fusedAiMoves(rows) {
-  const src = Array.isArray(rows) && rows.length
-    ? rows.map((r) => ({ ...(r ?? {}) }))
+export function fusedAiMoves(rows: readonly EnemyAiMove[] | null | undefined): EnemyAiMove[] {
+  const src: EnemyAiMove[] = Array.isArray(rows) && rows.length
+    ? rows.map((r) => ({ ...r }))
     : [
       { action: 1, comparator: 0, value: 0 },
       { action: 2, comparator: 0, value: 0 },
@@ -79,33 +79,56 @@ export function fusedAiMoves(rows) {
     ];
   let at = -1;
   for (let i = Math.min(3, src.length - 1); i >= 0; i--) {
-    if ((src[i].action | 0) === 2) { at = i; break; }
+    if ((src[i]?.action | 0) === 2) { at = i; break; }
   }
   if (at < 0) at = Math.min(2, src.length - 1);
-  src[at] = { ...src[at], action: 3 };
+  src[at] = { ...src[at]!, action: 3 };
+  return src;
+}
+
+/** the chance (of 128) that a refilled special fires on a turn: AI condition 1, `(rng & 0x7f) < value` (engine/dw3/battle-formulas.ts enemyMoveCondition) */
+export const SPECIAL_CHANCE = 40;
+
+/** an AI row whose condition always passes: condition 0, or any past the 19 the game knows (enemyMoveCondition) */
+function alwaysPasses(r: EnemyAiMove): boolean {
+  const c = r.comparator & 0xff;
+  return c === 0 || c >= 0x13;
+}
+
+/** the actions the picker can reach: rows 0..2 in order up to and including the first row that always passes, and row 3 only when none does (pickEnemyAiMove) */
+function reachableActions(rows: readonly EnemyAiMove[]): Set<number> {
+  const stop = rows.slice(0, 3).findIndex(alwaysPasses);
+  return new Set((stop < 0 ? rows.slice(0, 4) : rows.slice(0, stop + 1)).map((r) => r.action | 0));
+}
+
+/**
+ * AI rows for a fusion whose technique slots were refilled (donors or a theme; Fusion Lab bosses). The body's own rows stay as they
+ * are; every filled slot (`move_1`, `move_2`) the picker cannot reach gets a row it can: the picker takes the first row that passes,
+ * so a row that always passes hides every row after it (a body whose rows are all plain Fight would never use a refilled special).
+ * The first such blocking row is replaced by the special with a chance (SPECIAL_CHANCE), so the Fight rows after it still happen.
+ * Nothing changes when every filled slot is already reachable, so a fusion that keeps its body's kit keeps its body's AI exactly.
+ */
+export function ensureAiRows(rows: readonly EnemyAiMove[] | null | undefined, moves: readonly number[] = []): EnemyAiMove[] {
+  const src: EnemyAiMove[] = rows?.length ? rows.map((r) => ({ ...r })) : fusedAiMoves(null);
+  const [, move1 = 0, move2 = 0] = moves;
+  for (const [action, id] of [[2, move1], [3, move2]] as const) {
+    if (!(Number(id) > 0) || reachableActions(src).has(action)) continue;
+    const head = src.slice(0, 3);
+    let at = head.findIndex(alwaysPasses);
+    if (at < 0) at = head.map((r) => r.action | 0).lastIndexOf(1);       // every early row has a condition: a Fight row gives way
+    if (at < 0) at = Math.min(2, src.length - 1);
+    src[at] = { action, comparator: 1, value: SPECIAL_CHANCE };
+  }
   return src;
 }
 
 /**
- * AI rows for a fusion whose technique slots were refilled from several donors (Fusion
- * Lab bosses). The body's own rows stay as they are; every filled slot (`move_1`, `move_2`)
- * that no row calls gets one, by changing the action of the LAST row whose action is used
- * more than once (a row keeps its own condition). Nothing changes when every filled slot
- * is already called, so a fusion that keeps its body's kit keeps its body's AI exactly.
+ * The stat row a fusion fights with: the body's own row (its status bytes, family and drop stay the body's), with the resistances of the
+ * boss's THEME laid over it when the boss has one (a Fusion Lab boss, tools/fusion_theme.py: the median row of real Digimon of that flavour).
+ * No theme = the same row object, untouched.
  */
-export function ensureAiRows(rows, moves: number[] = []) {
-  const src = Array.isArray(rows) && rows.length
-    ? rows.map((r) => ({ ...(r ?? {}) }))
-    : fusedAiMoves(null);
-  const [, move1 = 0, move2 = 0] = moves;
-  for (const [action, id] of [[2, move1], [3, move2]]) {
-    if (!(Number(id) > 0) || src.some((r) => (r.action | 0) === action)) continue;
-    for (let i = src.length - 1; i >= 0; i--) {
-      const a = src[i].action | 0;
-      if (src.filter((r) => (r.action | 0) === a).length > 1) { src[i] = { ...src[i], action }; break; }
-    }
-  }
-  return src;
+export function bossStatRow<R extends { resistances: ElementNumbers }>(bodyRow: R, boss: { resistances?: ElementNumbers | undefined } | null | undefined): R {
+  return boss?.resistances ? { ...bodyRow, resistances: { ...boss.resistances } } : bodyRow;
 }
 
 /**
@@ -165,7 +188,7 @@ export function partyEntriesFor(party: FusionPartyEntry[] | null | undefined, fx
     const authored = entry.displayName != null || entry.fuseInto != null;
     if (!authored) return entry;
     if (fxOn) return { ...entry };
-    const { displayName, fuseInto, ...rest } = entry;
+    const { displayName, fuseInto, fuseAtStart, ...rest } = entry;
     return rest;
   });
 }
@@ -278,9 +301,11 @@ export function mergeLabBosses(table: Record<string, FusionBoss> | null | undefi
 }
 
 /**
- * The party a Lab boss is fought as: its body species first (as an ordinary encounter
- * entry, the strongest screen the disc has it on), carrying `fuseInto` the boss id, so
- * the existing rule "the last body falls, the fusion appears" does the rest.
+ * The party a Lab boss is fought as: one entry made from its body species (an ordinary
+ * encounter entry, the strongest screen the disc has it on), carrying `fuseInto` the boss
+ * id and `fuseAtStart`, so battle start swaps in the fused record and model at once
+ * (web/battle/core/start.ts). Without `fuseAtStart` the same entry would fight as the body
+ * and fuse when it falls, as Millenniummon does.
  */
 export function labBossParty(rec: LabBossCandidate | null | undefined) {
   const p = rec?.party ?? {};
@@ -289,5 +314,7 @@ export function labBossParty(rec: LabBossCandidate | null | undefined) {
     // a body with no enemies.json row (a partner form) is fought from its digimon.json profile, by id
     ...(p.digimonId != null ? { digimonId: p.digimonId } : {}),
     fuseInto: rec?.id,
+    // the fusion is the opponent from the first frame (user decision 2026-11-25): no body-first phase
+    fuseAtStart: true,
   }];
 }

@@ -1,5 +1,8 @@
 /** The devtools panel's asset tables (web/devtools.ts), all parsed from the disc's own JSON. */
 
+import type { DigimonRecord } from "./battle.js";
+import type { LabFusion } from "./devtools-team.js";
+
 /** data/manifest.json — one row per map and per character sheet. */
 export interface DevtoolsManifest {
   maps: { id: number; name: string; image: string }[];
@@ -35,6 +38,10 @@ export interface DevtoolsData {
     byTech: Record<string, DevtoolsBackdrop>;
   };
   enemies?: DevtoolsEnemy[];
+  /** digimon.json's species rows + extra_species.json's (every Digimon the team panel can pick). */
+  species?: DigimonRecord[];
+  /** the saved Fusion Lab fusions of fusion_lab_bosses.json (empty when the private file is absent). */
+  labs?: LabFusion[];
   manifest?: DevtoolsManifest;
   /** data/digimon.json's skill table. */
   skills?: { id: number; name: string }[];

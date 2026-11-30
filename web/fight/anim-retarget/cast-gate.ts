@@ -1,5 +1,6 @@
 import { bakeRetargetGeometry, restPose, rolesOf, sample, shiftPlaylistEntry } from "./rig-basics.js";
-import { bakeRetargetByRole } from "./by-role.js";
+import { bakeRetargetByRole, bakeRetargetByRoleSteps } from "./by-role.js";
+import { runToEnd } from "../../time-slice.js";
 import {
   k16FromCh2,
   k16Pose,
@@ -42,7 +43,16 @@ interface HandPointOptions {
  * ever used when its own numbers pass. When none passes, the first candidate is returned and the caller
  * keeps the planted cast, exactly as before.
  */
-export function bakeRetarget(target: RetargetModel, source: RetargetModel, clip: number, { offset = 6000, mirror = null, ...opts }: RoleOpts = {}) {
+export function bakeRetarget(target: RetargetModel, source: RetargetModel, clip: number, opts: RoleOpts = {}) {
+  return runToEnd(bakeRetargetSteps(target, source, clip, opts));
+}
+
+/**
+ * bakeRetarget as a generator that yields between frames (B053, web/time-slice.ts). The candidates are made one at a time and the
+ * first one the gate accepts is returned at once: the later ones were never used (the old code made all three first, then walked
+ * them in the same order and returned that first accepted one), so the returned bake is the same.
+ */
+export function* bakeRetargetSteps(target: RetargetModel, source: RetargetModel, clip: number, { offset = 6000, mirror = null, ...opts }: RoleOpts = {}): Generator<void, RetargetBake | null, void> {
   // A/B switch used by the K16 measurements (tools/check_cast_contract.mjs --geometry) and nothing else:
   // it reproduces the pre-K16 bake without touching any other module.
   if (typeof process !== "undefined" && process.env?.K16_MODE === "geometry") {
@@ -51,21 +61,20 @@ export function bakeRetarget(target: RetargetModel, source: RetargetModel, clip:
     return g;
   }
   const tries: RetargetBake[] = [];
-  const withIk = bakeRetargetByRole(target, source, clip, { offset, mirror, ik: true, ...opts });
-  if (withIk) tries.push(withIk);
-  const noIk = bakeRetargetByRole(target, source, clip, { offset, mirror, ik: false, ...opts });
-  if (noIk) tries.push(noIk);
-  const geo = bakeRetargetGeometry(target, source, clip, { offset });
-  if (geo) tries.push(geo);
-  if (!tries.length) return null;
-  for (const t of tries) {
+  const judge = (t: RetargetBake, method: string): boolean => {
     t.source = source;
     const verdict = castGate(t as Required<RetargetBake>);
     t.gate = verdict;
-    t.method = t === geo ? "geometry" : (t === withIk ? "role+ik" : "role");
-    if (verdict.used) return t;
-  }
-  return tries[0];
+    t.method = method;
+    return verdict.used;
+  };
+  const withIk = yield* bakeRetargetByRoleSteps(target, source, clip, { offset, mirror, ik: true, ...opts });
+  if (withIk) { tries.push(withIk); if (judge(withIk, "role+ik")) return withIk; }
+  const noIk = yield* bakeRetargetByRoleSteps(target, source, clip, { offset, mirror, ik: false, ...opts });
+  if (noIk) { tries.push(noIk); if (judge(noIk, "role")) return noIk; }
+  const geo = bakeRetargetGeometry(target, source, clip, { offset });
+  if (geo) { tries.push(geo); if (judge(geo, "geometry")) return geo; }
+  return tries[0] ?? null;
 }
 
 // ── A10: the CAST body, and the automatic quality gate that decides whether a pair is used ─────────────
@@ -310,12 +319,17 @@ export function castGate(bake: Required<RetargetBake>, { samples = CAST_GATE.sam
  * null when the pair's retarget is not used (the caller keeps the planted own-body cast).
  * The bake is memory only: the model object is a per-load copy, never written to disk.
  */
-export function applyCastBake(target: RetargetModel, source: RetargetModel, clip: number, { offset = null }: { offset?: number | null } = {}) {
+export function applyCastBake(target: RetargetModel, source: RetargetModel, clip: number, opts: { offset?: number | null } = {}) {
+  return runToEnd(applyCastBakeSteps(target, source, clip, opts));
+}
+
+/** applyCastBake as a generator (B053): yields between frames of the bake, writes onto the live model only at the very end, in one go. */
+export function* applyCastBakeSteps(target: RetargetModel, source: RetargetModel, clip: number, { offset = null }: { offset?: number | null } = {}) {
   const from = Math.max(0, (target.timeline?.length ?? 0));
   let table = Math.max(62, from);
   while (target.timeline?.[table]?.table) table++;
   const off = offset ?? 6000 + 4000 * (target.__castBakes ?? 0);
-  const bake = bakeRetarget(target, source, clip, { offset: off });
+  const bake = yield* bakeRetargetSteps(target, source, clip, { offset: off });
   if (!bake) return null;
   bake.source = source;
   const bakedTable = bake.table!;

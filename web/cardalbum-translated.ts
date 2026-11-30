@@ -123,7 +123,7 @@ export function createCardAlbumTranslated(sfx: PackedSfx | null = null) {
   album.handleKey = (_key, state) => { if (state) album._state = state; };
   album.update = (dt) => {
     if (!album._open || !album._session || album._error) return;
-    for (const frame of album._clock.advance(dt)) {
+    for (const frame of album._clock.advanceMenu(dt)) {
       album._session.tick(album._state?.keys ?? [], frame.tick);
       if (album._session.finished()) { album._finish!(); break; }
     }

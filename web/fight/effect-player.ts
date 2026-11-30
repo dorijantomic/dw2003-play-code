@@ -28,7 +28,6 @@
 // This module is DOM-free (testable in node): step() advances instances, renderList() emits
 // plain sprite descriptors; the host (battle3d/battle.js or the Effects Lab) owns images/canvas.
 
-import { loadAssetImage } from "../assets.js";
 import type { FightVec3 } from "./types.js";
 import { noteBackdropBlend } from "../battle-layer.js";
 // The effect system's channel-record stepper (F0x800893dc) and screen/world draw
@@ -330,16 +329,9 @@ export class EffectPlayer {
   }
 }
 
-/** Load the manifest + sheet images in a browser (helper for battle3d / the lab). */
-export async function loadEffectAssets(base = "assets/battle/effects") {
-  const manifest = await (await fetch(`${base}/manifest.json`)).json();
-  const images: Record<string, Awaited<ReturnType<typeof loadAssetImage>>> = {};
-  await Promise.all(Object.entries(manifest.archives).map(async ([a, rec]: [string, any]) => {
-    try { images[a] = await loadAssetImage(`${base}/${rec.sheet}`); }
-    catch { /* Missing optional effect sheets remain non-fatal. */ }
-  }));
-  return { manifest, images };
-}
+/** The manifest and the sheet bitmaps (decoded off the main thread, see effect-sheets.ts): helper for battle3d / the lab. */
+export { loadEffectAssets } from "./effect-sheets.js";
+import { effectSheetStats } from "./effect-sheets.js";
 
 /** The sheet clip a sprite descriptor draws (channel 1 selects a palette-cycled "id@shift" variant). */
 export function effectClip(arch: ClipArchive | undefined, s: { frame: number; clutShift?: number; }): EffectClip | undefined {
@@ -457,10 +449,12 @@ export function spriteCorners(g: SpriteGeometry, rect: { dx: number; dy: number;
  *   worldToScreen(psxOffset, side) → {x,y} canvas px (project an attacker-relative PS1 point)
  *   centerX, centerY (canvas px of the PSX screen centre), pxScale (canvas px per PSX px)
  */
-export function drawEffects(ctx: CanvasRenderingContext2D, list: EffectSprite[], manifest: EffectDrawManifest, images: Record<string, CanvasImageSource>, view: EffectView) {
+export function drawEffects(ctx: CanvasRenderingContext2D, list: EffectSprite[], manifest: EffectDrawManifest, images: Record<string, CanvasImageSource | undefined>, view: EffectView) {
   for (const s of list) {
     const arch = manifest.archives![String(s.arch)];
+    // a sheet whose bitmap is not made yet is skipped for this frame (never decoded here)
     const img = images[String(s.arch)];
+    if (arch && !img) effectSheetStats.skipped++;
     if (!arch || !img) continue;
     // Channel 0 is a CLIP ID in the archive's sprite directory (drawn by EXE F0x8001ed6c —
     // the same directory-draw as field point-sprites/screen packs), pre-composed by the

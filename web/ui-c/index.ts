@@ -9,8 +9,11 @@
 //                                                        in the pixel game) and its layer goes; opts.top = the battle's own scope
 //   opts.texts                                           the scope also takes plain drawText() calls as runs (the battle HUD)
 //
-// The overlay is the default look; there is no option, no toggle and no URL flag. setEnabled() exists only as a development hook
-// (the ui-lab side-by-side view turns it off in the Pixel pane); it is not saved, a reload is "on" again.
+// The overlay is the HD Remaster look and the old pixel menus are the Authentic look: the one existing Authentic / HD Remaster
+// setting (web/assets.js) is the switch. The game calls setLook(assetMode() === "hd") once at start; with Authentic no scope ever
+// builds a DOM layer, with HD Remaster the old menu pixels are never drawn for a screen that has a look C composer. There is no other
+// option, toggle or URL flag. setEnabled() exists only as a development hook (the ui-lab side-by-side view turns it off in the Pixel
+// pane and on in the look C pane); it is not saved, a reload is back to the setting.
 import * as cap from "./capture.js";
 import * as layers from "./layers.js";
 import { placement, snapRect, edges, visibleNative } from "./geometry.js";
@@ -55,6 +58,8 @@ interface CheckPart {
 export { capturing } from "./capture.js";
 
 let enabled = true;
+let look = true;          // the Authentic / HD Remaster setting: true = HD Remaster (look C). Default true until the game says (tests, lab).
+let forced = false;        // the dev hook setEnabled(true) beats the setting
 let covered = false;
 let fontsOk = false;
 let fontFailed = false, fontsAt = 0, fontsTry = 0;
@@ -150,7 +155,7 @@ function health(key: string, now: number): HealthFault | null {
 
 /** True when the overlay can draw right now. */
 export function available() {
-    if (!enabled || !hasDom()) return false;
+    if (!enabled || !(look || forced) || !hasDom()) return false;
     const now = performance.now();
     if (!fontsOk) {
         if (fontFailed && now - fontsAt > BROKEN_MS) loadFonts();   // a failed load is tried again
@@ -202,6 +207,15 @@ export function scope(key: string, ctx: CanvasRenderingContext2D, opts: UiScopeO
     return true;
 }
 
+/** The Authentic / HD Remaster setting: true = HD Remaster = look C draws every menu it has a composer for; false = the old pixel menus only. */
+export function setLook(hd: boolean) {
+    look = !!hd;
+    if (!look && !forced) for (const k of layers.scopeKeys()) layers.hide(k);
+}
+
+/** True when the Authentic / HD Remaster setting says look C is the look (the old pixels must not be drawn for a screen it covers). */
+export const lookOn = () => (look || forced) && enabled;
+
 export const hide = (key: string) => { layers.hide(key); reports.delete(key); };
 
 /** The battle covers the whole field this frame (on) or not (off): see the header. Takes the field-level layers away at once. */
@@ -252,7 +266,7 @@ const median = (a: number[]) => (a.length ? [...a].sort((x, y) => x - y)[Math.fl
 if (hasDom()) {
     window.__uiC = {
         check, coverage,
-        setEnabled: (on: boolean) => { enabled = !!on; if (!enabled) for (const k of layers.scopeKeys()) layers.hide(k); },
+        setEnabled: (on: boolean) => { enabled = !!on; forced = enabled; if (!enabled) for (const k of layers.scopeKeys()) layers.hide(k); },
         enabled: () => enabled,
         ready: () => fontsOk,
         off: () => ({ broken: !!broken, logged: offLogged, reason: lastReason, fonts: { ...fontStatus } }),

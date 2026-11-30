@@ -139,7 +139,7 @@ export function createShopTranslated(sfx: PackedSfx | null = null, options: Shop
   shop.handleKey = (_button, state) => { if (state) shop._state = state; };
   shop.update = (dt) => {
     if (!shop._open || !shop._session || shop._error) return;
-    for (const frame of shop._clock.advance(dt)) {
+    for (const frame of shop._clock.advanceMenu(dt)) {
       shop._session.tick(shop._state?.keys ?? [], frame.tick);
       if (shop._session.finished()) { host.finish(); break; }
     }

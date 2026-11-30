@@ -192,7 +192,7 @@ export interface GlobeStageLike {
   want(target: number): boolean;
   /** render one frame for `view` and copy it into (x, y, w, h) of `ctx`; false when there is nothing to draw yet */
   draw(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, view: ZoomView): boolean;
-  /** the book shut: free the scene's GPU memory, place pictures included (the WebGL context is kept for the session) */
+  /** the book shut: the stage keeps the built scene, the place pictures and the WebGL context for the next open (only what belongs to this open goes) */
   close(): void;
 }
 

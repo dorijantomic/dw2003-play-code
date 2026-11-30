@@ -235,7 +235,7 @@ import { makeNative } from "./battle/core/native.js";
 import { makeHud } from "./battle/core/hud.js";
 import { makeReport } from "./battle/core/report.js";
 import { makeDraw } from "./battle/core/draw.js";
-import type { BattleContext, EngineUi, EnemyRecord } from "./types/battle.js";
+import type { BattleContext, DigimonRecord, EngineUi, EnemyRecord } from "./types/battle.js";
 import type { FightReportLayout } from "./battle/report.js";
 import type { GameState } from "./game/types.js";
 import type { BattleState } from "./types/battle.js";
@@ -469,7 +469,7 @@ export function createBattle(canvas: HTMLCanvasElement, ctx: CanvasRenderingCont
   B.bgm = bgm;
   Object.assign(B, makeOpening(B), makeLoad(B), makeRecords(B), makeStart(B), makeDna(B), makeFusion(B), makeCounter(B), makeFlow(B), makeMessage(B), makeUpdate(B), makePlayerAction(B), makeEnemyAction(B), makeFinale(B), makeEnd(B), makeMenus(B), makeForms(B), makeInput(B), makeNative(B), makeHud(B), makeReport(B), makeDraw(B));
   Object.assign(B, { loadData });
-  const { applyEvolution, availableEvolutions, coopSetEnemyHp, coversField, draw, encounterRateLevel, endBattle, evoTargets, getPlayerProfile, handleKey, initializePartyStats, isActive, loadFusionData, mpKit, onBattleResize, partnerInfo, partyForScreen, peek, pickEnemy, rollEncounter, scriptedScreen, start, startParty, startRandom, startScreen, statusEventQueueAdvance, triggersForStage, update } = B;
+  const { applyEvolution, availableEvolutions, coopSetEnemyHp, coversField, draw, encounterRateLevel, endBattle, evoTargets, getPlayerProfile, handleKey, initializePartyStats, isActive, loadFusionData, mpKit, onBattleResize, partnerInfo, partyForScreen, peek, pickEnemy, prewarmFight, rollEncounter, scriptedScreen, start, startParty, startRandom, startScreen, statusEventQueueAdvance, triggersForStage, update } = B;
   B.battle = null; // active battle data
   // Step F: the six-row command list runs the translated pro/fightstg list
   // (web/battlecmd-translated.js, engine FightCommandSession). The walker keeps
@@ -764,7 +764,7 @@ export function createBattle(canvas: HTMLCanvasElement, ctx: CanvasRenderingCont
   B.hudCels = [];
                                                 B.coopState = () => (B.battle?.enemy ? { index: B.battle.partyIndex | 0, hp: B.battle.enemy.hp, maxHp: B.battle.enemy.maxHp, count: B.battle.party?.length ?? 1,
     me: B.battle.player ? { name: B.battle.player.profile?.name ?? "", hp: B.battle.player.hp | 0, maxHp: B.battle.player.maxHp | 0 } : null } : null);
-    return { isActive, coversField, start, startRandom, startParty, startScreen, scriptedScreen, partyForScreen, triggersForStage,
+    return { isActive, coversField, start, startRandom, prewarmFight, startParty, startScreen, scriptedScreen, partyForScreen, triggersForStage,
     rollEncounter, coopState: B.coopState, coopSetEnemyHp, mpKit,
     // Post-fight results hand-off (Phase 6.3): the host registers how to open
     // the native pro/stfgtrep screen, and calls finishNativeReport() when the
@@ -784,6 +784,10 @@ export function createBattle(canvas: HTMLCanvasElement, ctx: CanvasRenderingCont
     finishEnding: () => { if (B.battle) endBattle("win"); },
     evoTargets, applyEvolution, initializePartyStats, partnerInfo, availableEvolutions,
     getPlayerProfile, update, draw, handleKey, pickEnemy, encounterRateLevel, loadData, peek,
+    // Dev Toolset team panel (web/devtools-team.ts): the live species row, and a session-only profile
+    // (a Fusion Lab fusion, or a species given a borrowed kit). Never called in play.
+    speciesRow: (id: number): DigimonRecord | null => B.digimonDB?.[id] ?? null,
+    registerDevDigimon: (profile: DigimonRecord) => { if (B.digimonDB) B.digimonDB[profile.id] = profile; },
     // The status-event pool itself, so a test can read the 99 x 28-byte queue the
     // original keeps at 0x800a3868 instead of a boolean the walker invented.
     debugStatusEvents: () => (B.battle?.statusEvents

@@ -32,15 +32,15 @@ test("fusedRecord keeps its authored-boss behaviour and takes any number of halv
   assert.deepEqual(two.ai_moves, fusedAiMoves(undefined));
 });
 
-test("ensureAiRows adds a row only for a refilled slot nobody calls", () => {
-  const rows = [{ action: 1, comparator: 0, value: 0 }, { action: 2, comparator: 1, value: 5 }, { action: 2, comparator: 0, value: 0 }, { action: 1, comparator: 0, value: 0 }];
-  assert.deepEqual(ensureAiRows(rows, [10, 20, 0]).map((r) => r.action), [1, 2, 2, 1], "every filled slot already called: unchanged");
+test("ensureAiRows adds a row only for a refilled slot the picker cannot reach (a row that always passes hides the ones after it)", () => {
+  const rows = [{ action: 1, comparator: 1, value: 64 }, { action: 2, comparator: 5, value: 30 }, { action: 2, comparator: 0, value: 0 }, { action: 1, comparator: 0, value: 0 }];
+  assert.deepEqual(ensureAiRows(rows, [10, 20, 0]).map((r) => r.action), [1, 2, 2, 1], "every filled slot already reachable: unchanged");
   const out = ensureAiRows(rows, [10, 20, 30]);
-  assert.deepEqual(out.map((r) => r.action), [1, 2, 2, 3], "move_2 gets the last repeated row");
-  assert.equal(out[3].comparator, 0, "the row keeps its own condition");
+  assert.deepEqual(out.map((r) => r.action), [1, 2, 3, 1], "move_2 takes the row that always passed, with a chance, so the Fight row after it is still reached");
+  assert.deepEqual([out[2].comparator, out[2].value], [1, 40]);
   assert.deepEqual(rows.map((r) => r.action), [1, 2, 2, 1], "input untouched");
   const onlyOnes = Array.from({ length: 4 }, () => ({ action: 1, comparator: 0, value: 0 }));
-  assert.deepEqual(ensureAiRows(onlyOnes, [1, 2, 3]).map((r) => r.action), [1, 1, 3, 2]);
+  assert.deepEqual(ensureAiRows(onlyOnes, [1, 2, 3]).map((r) => r.action), [2, 3, 1, 1], "all plain Fight rows: both specials in front, with a chance");
 });
 
 const rec = (over = {}) => ({
@@ -69,11 +69,12 @@ test("mergeLabBosses: absent or empty file changes nothing; authored ids are nev
   assert.equal(table.lab_m899test1, undefined, "the authored table is not mutated");
 });
 
-test("a Lab boss is fought as its body species, fuses on defeat, and only with the switch on", () => {
+test("a Lab boss opens as the fusion (fuseAtStart), the Millenniummon-style fuse on defeat still works, and only with the switch on", () => {
   const table = mergeLabBosses({}, { bosses: { a: rec() } });
   const party = labBossParty(rec());
-  assert.deepEqual(party, [{ name: "Kimeramon", id: 237, level: 60, hp: 2000, mp: 9999, stat_scale: 20, fuseInto: "lab_m899test1" }]);
+  assert.deepEqual(party, [{ name: "Kimeramon", id: 237, level: 60, hp: 2000, mp: 9999, stat_scale: 20, fuseInto: "lab_m899test1", fuseAtStart: true }]);
   assert.equal(partyEntriesFor(party, false)[0].fuseInto, undefined);
+  assert.equal(partyEntriesFor(party, false)[0].fuseAtStart, undefined);
   assert.equal(fusionOnDefeat({ party, partyIndex: 0, fxOn: false, bosses: table }).fuse, false);
   const on = fusionOnDefeat({ party, partyIndex: 0, fxOn: true, bosses: table });
   assert.equal(on.fuse, true);

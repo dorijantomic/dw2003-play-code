@@ -28,6 +28,8 @@ import { authoredSide, mirrorHooks } from "./side-mirror.js";
 // (`resetAnimSlotLiveToHome`). This file consumes those instead of hand-writing them.
 import { animSlotMoveDelta, resetAnimSlotLiveToHome, basicAttackHitCount } from "../vendor/engine.js";
 import { smoothAnimEnabled } from "./smooth-anim.js";
+import { effectSheetsNow, effectSheetStats } from "./effect-sheets.js";
+import { scriptEffectTypes } from "./script-effect-types.js";
 import type { FightActionHooks, FightChanRow, FightModel, FightMoveRec, FightTimelineRow } from "./types.js";
 
 import type { DnaScriptOp } from "../battle/core/types.js";
@@ -45,6 +47,9 @@ const SMOOTH_SNAP_THRESH = 64;   // forward frame steps this size are drawn as a
 const SMOOTH_CUT_TICKS = 4;      // ~0.07 s at 60 Hz: long enough to read as motion, short enough to keep the hit
 const SMOOTH_HOLD_MAX_STEP = 32; // a held frame never spreads over a bigger pose jump than this
 const HANDOFF_TICKS = 10;
+/** The longest an action waits at its start for an effect sheet that is still being made (bug B048), in ms. A sheet not
+ *  ready by then is drawn as soon as it exists; the sprites before that are skipped (counted in effectSheetStats). */
+export const SHEET_HOLD_MAX_MS = 500;
 
 // The ordered list of timeline tables a clip plays, read straight from its action script's op2
 // play-table records (op2[mode=0, slot, table]) in script order; table 0 (idle/rest) is excluded
@@ -152,6 +157,8 @@ export class ActorAnimator {
   declare _hidden: any;
   declare _hold: { frame: any; next: any; run: any; k: number; } | null;
   declare _holdFinalPose: boolean;
+  /** B048: effect sheets the action just started needs and that are not ready; its script waits (not stepped) for them. */
+  declare _sheetHold: { archs: string[]; since: number; } | null;
   declare _move: { cur: number[]; from: any; target: any; t: number; ticks: number; };
   declare _prevBlend: any;
   declare _prevFrame: any;
@@ -184,6 +191,7 @@ export class ActorAnimator {
     // Smooth mode state: a hard-cut crossfade ({from,k}) and a held-frame spread ({frame,next,run,k}).
     this._cut = null;
     this._hold = null;
+    this._sheetHold = null;
     // Action->idle handoff ease: when a VM ends, the idle table leads with plain frames (no ease-in),
     // so resuming idle would snap the pose. We synthesize a blend from the action's last frame into
     // idle over HANDOFF_TICKS. _handoffFrom = that frame (null = inactive); _handoffT ramps 0->1.
@@ -367,6 +375,7 @@ export class ActorAnimator {
 
   setIdle() {
     this.vm = null;
+    this._sheetHold = null;
     this._dbgLoop = null;
     this._heldPose = false;
     this._holdFinalPose = false;
@@ -422,10 +431,39 @@ export class ActorAnimator {
     // neither op2 nor op4 -> _playerForTable falls back to idle so it never freezes at frame 0).
       const seq = scriptTableSeq(script);
       this.vm.player = this._playerForTable(seq.length ? seq[0] : 0);
+      this._sheetHold = this._holdForSheets(script.ops, currentEffect);
       return true;
     }
     this.setIdle();
     return false;
+  }
+
+  /**
+   * B048: the effect sheets this script draws. When one is not ready (a slow PC, a fight's first attack) the script
+   * waits at its start, at most SHEET_HOLD_MAX_MS, instead of skipping those sprites. Normally everything is ready
+   * (the sheets are made when the fight starts, effect-warm.ts) and this answers null.
+   */
+  _holdForSheets(ops: readonly { op: number; words: number[]; }[], currentEffect: number | null): { archs: string[]; since: number; } | null {
+    const sheets = effectSheetsNow();
+    if (!sheets) return null;
+    const archs = sheets.pending(sheets.archivesForTypes(scriptEffectTypes(ops, currentEffect)));
+    if (!archs.length) return null;
+    effectSheetStats.holds += 1;
+    return { archs, since: performance.now() };
+  }
+
+  /** True while an action is still waiting for its sheets; releases the wait when they are ready or the limit passed. */
+  _sheetsHeld(): boolean {
+    const hold = this._sheetHold;
+    if (!hold) return false;
+    const sheets = effectSheetsNow();
+    const waited = performance.now() - hold.since;
+    if (!sheets || waited >= SHEET_HOLD_MAX_MS || sheets.pending(hold.archs).length === 0) {
+      effectSheetStats.heldMs += waited;
+      this._sheetHold = null;
+      return false;
+    }
+    return true;
   }
 
   /** Run a verified external action stream against this model.  DNA/Jogress
@@ -435,6 +473,7 @@ export class ActorAnimator {
     if (!script || !Array.isArray(script.ops) || !script.ops.length) return false;
     this._clip = -1;
     this._hidden = null;
+    this._sheetHold = null;
     const h2 = {
       ...hooks,
       onMove: (rec: FightMoveRec) => { this._onMove(rec); hooks.onMove?.(rec); },
@@ -483,7 +522,13 @@ export class ActorAnimator {
   // techEffectType applies the F0x8008ee84 fallback (a zero +0x0e on a clip-5 basic plays
   // the fixed 0x2e effect).
   setAnimByTech(techId: number | null, hooks = {}) {
-    const rec = techRecord(techId!);
+    const { clip, opts } = this._techPlan(techId!);
+    return this.setAction(clip, hooks, opts);
+  }
+
+  /** The clip a technique plays and the options its action starts with (what setAnimByTech runs). */
+  _techPlan(techId: number) {
+    const rec = techRecord(techId);
     // The technique's own hit count: the record's +0x0A dispatch byte over the SKILLS row, which is the
     // row that carries `hits` (digimon.json "skills"). Feeding the extracted table row alone read its
     // numeric `effect` column as "dispatch 2" and answered 1 for every dispatch-9 technique (Triple Fire,
@@ -492,19 +537,32 @@ export class ActorAnimator {
     const hits = (sk || rec)
       ? basicAttackHitCount(false, { effect_id: rec?.dispatch ?? 2, hits: sk?.hits ?? 1 })
       : null;
-    return this.setAction(techToClip(techId!), hooks, {
-      currentEffect: techEffectType(rec), element: rec?.elem1 ?? 1, target: techTargetClass(techId!),
-      // the technique's own hit count (the one dispatch rule the damage applier uses), so a built cast
-      // fires exactly as many contacts as the record's hits
-      hits,
-      // a magical technique is a cast whatever clip the record names: its body never lunges (C5). The
-      // category is the record's `category` byte 3 (B004: it was probed as `attack_category` on the tech
-      // row, which never carries that name, so every magical technique lunged like a melee hit)
-      planted: techIsMagical(techId),
-      // K13: the technique's NAME keys the anatomy's shots rule - how many projectiles leave and from
-      // which emitter bones (a three-mouthed body fires three fireballs for Triple Fire)
-      tech: techName(techId),
+    return {
+      clip: techToClip(techId),
+      opts: {
+        currentEffect: techEffectType(rec), element: rec?.elem1 ?? 1, target: techTargetClass(techId),
+        // the technique's own hit count (the one dispatch rule the damage applier uses), so a built cast
+        // fires exactly as many contacts as the record's hits
+        hits,
+        // a magical technique is a cast whatever clip the record names: its body never lunges (C5). The
+        // category is the record's `category` byte 3 (B004: it was probed as `attack_category` on the tech
+        // row, which never carries that name, so every magical technique lunged like a melee hit)
+        planted: techIsMagical(techId),
+        // K13: the technique's NAME keys the anatomy's shots rule - how many projectiles leave and from
+        // which emitter bones (a three-mouthed body fires three fireballs for Triple Fire)
+        tech: techName(techId),
+      },
+    };
+  }
+
+  /** The effect types the technique's action will spawn on this body, read from the very script setAnimByTech plays (B048). */
+  techEffectTypes(techId: number): number[] {
+    const { clip, opts } = this._techPlan(techId);
+    if (clip == null) return [];
+    const script = resolveClipScript(this.model, clip, {
+      element: opts.element, target: opts.target, hits: opts.hits, planted: opts.planted, tech: opts.tech,
     });
+    return scriptEffectTypes(script?.ops, opts.currentEffect);
   }
 
   // The item's use clip AND its effect type: the item machine's default arm plays clip 10 and
@@ -529,7 +587,10 @@ export class ActorAnimator {
 
   tick(speed = 1) {
     const pf = this.frame, pb = this.blend;   // state BEFORE this tick (the render-interp "previous")
-    if (this.vm) {
+    if (this.vm && this._sheetsHeld()) {
+      this.frame = this.vm.currentFrame();   // B048: not stepped yet, the first pose stands
+      this.blend = null;
+    } else if (this.vm) {
       if (!this.vm.ended) this.vm.step(speed);
       this.frame = this.vm.currentFrame();
       this.blend = this.vm.currentBlend ? this.vm.currentBlend() : null;

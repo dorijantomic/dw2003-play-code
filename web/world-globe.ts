@@ -99,6 +99,7 @@ async function main() {
     const { continents, image } = assets;
     const { places, scenesRead, ui } = placeData;
     const built = buildGlobeScene(renderer, assets);
+    await built.fill();
     const { scene, camera, globe, icons, pickIcon, texW, texH, maxTex } = built;
     const ordinal = savedOrdinal(), gameReveal = pageReveal(ui, ordinal);
     const own = placeData.own;
@@ -134,7 +135,7 @@ async function main() {
             lines.push(`${SERVER_NAME[c.data.server]}: longitude ${deg(c.band.lonCentre)} +- ${deg(MAP_LON_SPAN / 2)}, latitude +- ${deg(bandEdgeLat(c.band))}; `
                 + `${c.data.areas.length} areas (${named} named), ${c.data.markers.length} markers, Gemini fit ${c.data.fitIou.toFixed(3)}`);
         }
-        lines.push(`texture ${texW} x ${texH} (file ${image.naturalWidth} x ${image.naturalHeight}, GPU limit ${maxTex})`);
+        lines.push(`texture ${texW} x ${texH} (file ${image.width} x ${image.height}, GPU limit ${maxTex})`);
         lines.push(`places: ${places.screens.size} main screens from ${scenesRead} scenes; you are here: ${places.here ? `${places.here.map} (${places.here.how})` : "-"}`);
         lines.push(showAllBox.checked ? "reveal: show all"
             : `reveal: story beat ${ordinal} -> tier ${gameReveal.tier}; areas clear: Asuka ${gameReveal.areas.asuka.length}, Amaterasu ${gameReveal.areas.amaterasu.length} of 22; icons: ${built.iconList.filter((s) => s.shown).length}`);

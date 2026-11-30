@@ -2,76 +2,531 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fusion Lab (dev)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="icon" href="data:,">
 <style>
-  body { font: 14px/1.4 system-ui, sans-serif; background: #15171c; color: #e6e6e6; margin: 0; }
-  header { padding: 10px 16px; background: #20242c; border-bottom: 1px solid #333; }
-  header b { font-size: 16px; }
-  main { display: grid; grid-template-columns: minmax(420px, 560px) 1fr; gap: 16px; padding: 16px; }
-  section { background: #1d2027; border: 1px solid #333; border-radius: 6px; padding: 12px; margin-bottom: 12px; }
-  h2 { margin: 0 0 8px; font-size: 14px; color: #9ec5ff; }
-  input, select, button { font: inherit; background: #101216; color: #e6e6e6; border: 1px solid #444; border-radius: 4px; padding: 4px 6px; }
-  button { cursor: pointer; background: #2b3f63; }
-  button:disabled { opacity: .5; cursor: default; }
-  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; padding: 8px; background: #161920; border-radius: 4px; }
-  .row .cands { flex-basis: 100%; font-size: 12px; }
-  .warn { color: #ffcf5c; } .err { color: #ff7b7b; white-space: pre-wrap; } .ok { color: #8be28b; }
-  .small { font-size: 12px; color: #9aa; } pre { white-space: pre-wrap; font-size: 11px; max-height: 260px; overflow: auto; background: #101216; padding: 6px; }
-  iframe { width: 100%; height: 520px; border: 1px solid #333; background: #000; }
-  li { margin-bottom: 4px; } ul { padding-left: 18px; margin: 4px 0; }
-  .fav { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; }
-  .fav span { flex: 1; }
+  /* Tokens follow the approved redesign (scratch/lab-redesign): dark by default, light with the system setting. The old names (--ink, --bone ...) stay as aliases for the parts not redone yet (colour cards, library). */
+  :root {
+    --bg: #0e1317; --panel: #151c22; --raise: #1d262e; --line: #2a3640; --line2: #3a4a57;
+    --fg: #e8e4d8; --mute: #8d9ba6; --lit: #5fd3c2; --lit-ink: #04211d; --lit-bg: rgba(95, 211, 194, .12);
+    --warn: #f0b04a; --warn-bg: rgba(240, 176, 74, .12); --err: #ff7d72; --err-bg: rgba(255, 125, 114, .12); --ok: #8fe08f; --stage: #090d10; --grid: #1b252d;
+    --head: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+    --body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+    --ink: var(--bg); --bone: var(--fg); --raised: var(--raise); --serif: var(--head); --sans: var(--body);
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) {
+    --bg: #eef2f1; --panel: #fbfdfc; --raise: #e6edec; --line: #cfdad8; --line2: #aebfbc;
+    --fg: #182125; --mute: #566872; --lit: #0d8a7b; --lit-ink: #ffffff; --lit-bg: rgba(13, 138, 123, .12);
+    --warn: #8a5a00; --warn-bg: rgba(200, 130, 0, .13); --err: #b3261e; --err-bg: rgba(179, 38, 30, .1); --ok: #1d7a2e; --stage: #dde7e6; --grid: #c6d4d2; color-scheme: light; } }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 var(--body); padding: 0 max(16px, env(safe-area-inset-right, 0px)) 0 max(16px, env(safe-area-inset-left, 0px)); }
+  h1, h2, h3, h4 { font-family: var(--head); margin: 0; text-wrap: balance; }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  button:disabled { cursor: default; opacity: .45; }
+  :focus-visible { outline: 2px solid var(--lit); outline-offset: 2px; }
+  .small { font-size: 12px; color: var(--mute); }
+  .warn { color: var(--warn); } .err { color: var(--err); } .ok { color: var(--ok); }
+  .btn { background: var(--raise); border: 1px solid var(--line2); border-radius: 6px; padding: 6px 12px; }
+  .btn:hover:not(:disabled) { border-color: var(--lit); }
+  .btn.main { background: var(--lit); border-color: var(--lit); color: var(--lit-ink); font-weight: 600; }
+  .btn.idea { padding: 4px 10px; }
+  .mini { background: none; border: 0; padding: 2px 0; color: var(--mute); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
+  .mini:hover { color: var(--fg); }
+  .field { background: var(--bg); border: 1px solid var(--line2); border-radius: 6px; padding: 6px 10px; min-width: 0; }
+  .field::placeholder { color: var(--mute); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .grow { flex: 1; }
+  .note { background: var(--warn-bg); border-left: 3px solid var(--warn); padding: 6px 10px; border-radius: 0 6px 6px 0; font-size: 13px; }
+  .note.err { border-color: var(--err); background: var(--err-bg); color: var(--fg); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--line2); display: inline-block; flex: none; }
+  .badge { background: var(--raise); color: var(--mute); border-radius: 99px; padding: 0 7px; font-size: 11px; font-weight: 700; }
+  .ideas { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+  ul { padding-left: 18px; margin: 4px 0; } li { margin-bottom: 3px; }
+  pre { white-space: pre-wrap; font: 11px var(--mono); max-height: 280px; overflow: auto; background: var(--bg); padding: 8px; border-radius: 6px; margin: 0; }
+
+  /* top bar */
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 0; }
+  .bar h1 { font-size: 21px; letter-spacing: .01em; margin-right: 6px; }
+  .steps { display: flex; border: 1px solid var(--line2); border-radius: 9px; overflow: hidden; background: var(--panel); }
+  .steps button { background: none; border: 0; border-right: 1px solid var(--line); padding: 7px 16px; display: flex; gap: 8px; align-items: baseline; }
+  .steps button:last-child { border-right: 0; }
+  .steps button b { font-family: var(--head); font-size: 15px; }
+  .steps button span { color: var(--mute); font-size: 12px; }
+  .steps button[aria-selected="true"] { background: var(--lit-bg); box-shadow: inset 0 -3px 0 var(--lit); }
+  .steps button[aria-selected="true"] span { color: var(--lit); }
+  .steps button:focus-visible { outline-offset: -2px; }
+  #helper::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--line2); margin-right: 6px; }
+  #helper.up::before { background: var(--lit); }
+  #helper.down { color: var(--err); }
+  #helper.down::before { background: var(--err); }
+
+  /* work area: the 3D view stays on the left, the step panel on the right shows one step */
+  .work { display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 470px); gap: 16px; align-items: start; padding-bottom: 28px; }
+  .left { position: sticky; top: 8px; display: flex; flex-direction: column; gap: 10px; min-width: 0; max-height: calc(100vh - 16px); overflow-y: auto; scrollbar-gutter: stable; }
+  .left > * { flex: none; }
+  .stagebox { position: relative; background: var(--stage); border: 1px solid var(--line); border-radius: 12px; height: min(62vh, 560px); min-height: 330px; overflow: hidden; }
+  .stagebox iframe { display: block; width: 100%; height: 100%; border: 0; background: #000; }
+  .stagefoot { position: absolute; left: 10px; right: 10px; bottom: 8px; display: flex; justify-content: space-between; gap: 8px; pointer-events: none; font-size: 12px; color: #aab6bf; text-shadow: 0 1px 3px #000; }
+  .veil { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; flex-direction: column; gap: 6px; background: rgba(8, 10, 14, .78); text-align: center; color: #e8e4d8; }
+  .veil.on { display: flex; }
+  .veil b { font: 600 18px var(--head); }
+  .spin { width: 26px; height: 26px; border: 3px solid var(--line2); border-top-color: var(--lit); border-radius: 50%; animation: spin .9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation: none; } * { transition: none !important; } }
+  .buildbar { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .buildbar .btn.main { padding: 9px 26px; font-size: 16px; }
+  .stale { color: var(--warn); font-size: 12px; }
+  .live { display: flex; gap: 6px 16px; flex-wrap: wrap; font-size: 12px; color: var(--mute); }
+  .live b { color: var(--fg); font-weight: 500; font-variant-numeric: tabular-nums; }
+  .problems { display: flex; flex-direction: column; gap: 6px; }
+  .problems:empty { display: none; }
+  .errbox { white-space: pre-wrap; }
+  .errbox:empty { display: none; }
+  details.fold { border-top: 1px solid var(--line); padding-top: 6px; }
+  details.fold > summary { cursor: pointer; font-weight: 600; font-size: 13px; display: flex; gap: 8px; align-items: center; list-style: none; padding: 3px 0; }
+  details.fold > summary::-webkit-details-marker { display: none; }
+  details.fold > summary::before { content: "\25B8"; color: var(--mute); width: 12px; }
+  details.fold[open] > summary::before { content: "\25BE"; }
+  details.fold > .inner { padding: 6px 0 4px 20px; display: flex; flex-direction: column; gap: 8px; }
+  @media (max-width: 920px) {
+    .work { grid-template-columns: minmax(0, 1fr); }
+    .left { position: static; max-height: none; overflow: visible; }
+    .stagebox { height: min(44vh, 380px); }
+    .steps { width: 100%; } .steps button { flex: 1; padding: 7px 6px; flex-direction: column; gap: 0; align-items: flex-start; } .steps button span { display: none; }
+  }
+
+  /* the step panel */
+  .steppanel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; min-width: 0; }
+  .step { display: flex; flex-direction: column; gap: 12px; }
+  .step > h2 { font-size: 18px; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .step > h2 small { font: 400 12px var(--body); color: var(--mute); }
+  .sec { display: flex; flex-direction: column; gap: 8px; }
+  .sec > h3 { font-size: 14px; }
+  .piece.torso { background: var(--raise); border: 1px solid var(--line); border-radius: 9px; }
+  .piece.torso.bad { border-color: var(--err); }
+  .piece.torso .notes { padding: 0 10px 8px; font-size: 12px; }
+  .piece .pick { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 8px 10px; border-radius: 9px; min-width: 0; }
+  .piece .pick:focus-visible { outline: 2px solid var(--lit); outline-offset: -2px; }
+  .pname { font-weight: 600; font-size: 13px; }
+  .piece.torso .pname { font: 600 12px var(--body); color: var(--mute); }
+  .piece.torso .donor { font: 600 17px var(--head); color: var(--fg); white-space: normal; }
+  .piece.torso .chg { margin-left: auto; background: var(--bg); border: 1px solid var(--line2); border-radius: 6px; padding: 4px 10px; font-size: 13px; }
+  .piece.torso .pick:hover .chg { border-color: var(--lit); }
+  .pick .t { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+  .donor { font-size: 12px; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .how { display: none; }
+  .plate { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .plate .piece { background: var(--raise); border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+  .plate .piece:hover { border-color: var(--line2); }
+  .plate .piece.has .donor { color: var(--lit); font-weight: 600; }
+  .plate .piece.has .dot { background: var(--lit); }
+  .plate .piece.bad { border-color: var(--err); }
+  .plate .piece.locked { opacity: .55; }
+  .plate .piece:has(.pick[aria-pressed="true"]) { border-color: var(--lit); box-shadow: inset 3px 0 0 var(--lit); background: var(--lit-bg); }
+  @media (max-width: 520px) { .plate { grid-template-columns: minmax(0, 1fr); } }
+  .editor { border: 1px solid var(--lit); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; background: var(--lit-bg); }
+  .editor h4 { font-size: 16px; }
+  .edhead { display: flex; flex-direction: column; gap: 2px; }
+  .editor .notes { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+  .editor .notes:empty, .editor .chains:empty, .editor .acts:empty { display: none; }
+  .editor .notes .err { border-left: 3px solid var(--err); background: var(--err-bg); padding: 5px 9px; border-radius: 0 6px 6px 0; color: var(--fg); }
+  .editor .notes .warn { border-left: 3px solid var(--warn); background: var(--warn-bg); padding: 5px 9px; border-radius: 0 6px 6px 0; color: var(--fg); }
+  .chains { display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+  .chains label { display: flex; flex-direction: column; gap: 3px; color: var(--mute); }
+  .chains select { width: 100%; background: var(--bg); color: var(--fg); border: 1px solid var(--line2); border-radius: 5px; padding: 4px; font-size: 12px; }
+  .chains .size { display: flex; flex-direction: row; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--fg); font-size: 13px; }
+  .chains .size input[type=range] { flex: 1 1 110px; min-width: 100px; accent-color: var(--lit); }
+  .chains .size .num { width: 62px; background: var(--bg); color: var(--fg); border: 1px solid var(--line2); border-radius: 4px; padding: 2px 4px; font-size: 12px; text-align: right; }
+  .acts { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: center; }
+  .editorEmpty { margin: 0; }
+  .swaprows:empty::before { content: "No swaps yet."; font-size: 12px; color: var(--mute); }
+  .swaprow.sel { box-shadow: 0 0 0 2px var(--lit); }
+
+  /* the library drawer (the favourites list as it was; parts 2 and 3 redo it) */
+  .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, .45); display: none; z-index: 20; }
+  .scrim.on { display: block; }
+  .drawer { position: fixed; top: 0; bottom: 0; right: 0; width: min(460px, 100%); background: var(--panel); border-left: 1px solid var(--line2); z-index: 21; display: none; flex-direction: column; gap: 10px; padding: 14px; overflow-y: auto; }
+  .drawer.on { display: flex; }
+  .drawer h2 { font-size: 19px; }
+
+  /* colours */
+  /* colours, step 2: the palette strip, one card per piece (one open at a time), the variations fold */
+  .seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 7px; overflow: hidden; flex-wrap: wrap; align-self: flex-start; }
+  .seg button { background: none; border: 0; padding: 5px 11px; border-right: 1px solid var(--line2); }
+  .seg button:last-child { border-right: 0; }
+  .seg button[aria-pressed="true"] { background: var(--lit); color: var(--lit-ink); font-weight: 600; }
+  .sw { display: inline-flex; height: 14px; width: 54px; border-radius: 4px; overflow: hidden; border: 1px solid var(--line2); flex: none; }
+  .sw i { flex: 1; }
+  .palstrip { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 8px; scroll-snap-type: x proximity; }
+  .palcard { flex: none; width: 112px; scroll-snap-align: start; background: var(--raise); border: 1px solid var(--line); border-radius: 8px; padding: 7px; display: flex; flex-direction: column; gap: 5px; cursor: pointer; }
+  .palcard:hover { border-color: var(--line2); }
+  .palcard .sw { width: 100%; height: 20px; }
+  .palcard > span:last-child { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .palcard.on { border-color: var(--lit); background: linear-gradient(var(--lit-bg), var(--lit-bg)), var(--raise); }
+  .rolebox { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+  .rolecard { display: flex; gap: 10px; align-items: center; background: var(--raise); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; }
+  .rolecard input[type=color] { flex: none; width: 52px; height: 36px; padding: 0; border: 1px solid var(--line2); border-radius: 6px; background: none; cursor: pointer; }
+  .rolecard .rolebody { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .rolecard .rolename { font-weight: 600; }
+  .rolecard .famacts { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  .rolecard .hexcode { width: 78px; background: var(--bg); color: var(--fg); border: 1px solid var(--line2); border-radius: 4px; padding: 2px 4px; font: 12px var(--mono); }
+  .rolecard .famnote { flex: 1 1 100%; }
+  .accs { display: flex; flex-direction: column; gap: 6px; }
+  .acc { border: 1px solid var(--line); border-radius: 9px; background: var(--raise); }
+  .acc.open { border-color: var(--lit); }
+  .acc > button.head { width: 100%; background: none; border: 0; display: flex; gap: 10px; align-items: center; padding: 9px 11px; text-align: left; }
+  .acc > button.head b { font-family: var(--head); font-size: 14px; flex: 1; }
+  .acc > button.head::after { content: "\25B8"; color: var(--mute); }
+  .acc.open > button.head::after { content: "\25BE"; }
+  .acc > button.head .sw { width: 70px; }
+  .fam { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "shades shades shades" "name role pick" "count count count" "acts acts acts"; gap: 4px 10px; align-items: center; padding: 8px 11px 10px; border-top: 1px solid var(--line); }
+  .fam .shades { grid-area: shades; display: flex; height: 18px; border-radius: 4px; overflow: hidden; border: 1px solid var(--line2); }
+  .fam .shades i { display: block; flex-basis: 0; }
+  .fam .gname { grid-area: name; font-weight: 600; }
+  .fam .role { grid-area: role; }
+  .fam input[type=color] { grid-area: pick; width: 44px; height: 24px; padding: 0; border: 1px solid var(--line2); border-radius: 4px; background: none; }
+  .fam > .small:not(.role) { grid-area: count; }
+  .fam .famacts { grid-area: acts; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  .fam .hexcode { width: 78px; background: var(--bg); color: var(--fg); border: 1px solid var(--line2); border-radius: 4px; padding: 2px 4px; font: 12px var(--mono); }
+  .fam .famnote { flex: 1 1 100%; }
+  .vars { display: flex; flex-direction: column; gap: 6px; }
+  .vars .var .t { font-weight: 600; }
+  #colours .note { margin: 8px 0; }
+
+  /* the Library: one line per saved fusion, opens on click */
+  .drawer .msgline { position: static; margin: 0; }
+  .drawer .msgline:has(.msgtext:empty) { display: none; }
+  .drawer .items { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+  .entry { border: 1px solid var(--line); border-radius: 9px; background: var(--raise); flex: none; }
+  .entry.open { border-color: var(--lit); }
+  .entry > button.line { width: 100%; background: none; border: 0; display: flex; align-items: center; gap: 10px; padding: 8px 10px; text-align: left; border-radius: 9px; min-width: 0; }
+  .entry > button.line b { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .entry > button.line .stagetxt { max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .entry > button.line:focus-visible { outline-offset: -2px; }
+  .entry .sw { width: 60px; }
+  .entry .sw.pending i { background: var(--line2); opacity: .5; }
+  .entry .more { padding: 0 11px 10px; display: flex; flex-direction: column; gap: 8px; }
+  .badge.boss { background: var(--lit); color: var(--lit-ink); padding: 1px 8px; white-space: nowrap; }
+  .btn.danger { border-color: var(--err); color: var(--err); }
+  .btn.danger:hover:not(:disabled) { background: var(--err-bg); }
+  .pillrow { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line2); border-radius: 99px; padding: 3px 11px; background: var(--raise); font-size: 13px; }
+  .chip:hover:not(:disabled) { border-color: var(--lit); }
+  .chip[aria-pressed="true"] { border-color: var(--lit); background: var(--lit-bg); }
+  .diff button { font-size: 13px; }
+  .diff button[aria-pressed="true"][data-d="Not winnable"] { background: var(--err); border-color: var(--err); color: #1a0200; }
+  .slider { display: grid; grid-template-columns: 70px minmax(0, 1fr) 52px; gap: 8px; align-items: center; }
+  .slider input[type=range] { accent-color: var(--lit); width: 100%; }
+  .slider .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .stat { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 6px; }
+  .stat div { background: var(--raise); border-radius: 7px; padding: 6px 9px; font-size: 12px; color: var(--mute); }
+  .stat div.note { grid-column: 1 / -1; background: var(--warn-bg); color: var(--fg); }
+  .stat b { display: block; color: var(--fg); font-size: 15px; font-variant-numeric: tabular-nums; }
+  .themelines { display: flex; flex-direction: column; gap: 3px; }
+  .themelines:empty { display: none; }
+  /* the 3D window: look at a piece, mark one by hand */
+  dialog.wide { width: min(980px, 96vw); }
+  /* swap by bones */
+  .swaps { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .swaphead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .swaprows { display: flex; flex-direction: column; gap: 8px; }
+  .swaprow { background: var(--raise); border: 1px solid var(--lit); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+  .swaprow .t { font-weight: 600; color: var(--lit); overflow-wrap: anywhere; }
+  .swaprow .acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .swapbody { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+  @media (max-width: 760px) { .swapbody { grid-template-columns: 1fr; } }
+  .swapcol { display: flex; flex-direction: column; gap: 8px; }
+  .swapcol h4 { margin: 0; font: 600 15px var(--serif); }
+  .swapstage { height: min(46vh, 400px); min-height: 260px; }
+  .swapask { display: flex; flex-wrap: wrap; gap: 8px; }
+  .hand { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .hand .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .handbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .handbar h3 { margin: 0; font: 600 18px var(--serif); }
+  .handbody { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 14px; align-items: start; }
+  @media (max-width: 760px) { .handbody { grid-template-columns: 1fr; } }
+  .handstage { position: relative; height: min(66vh, 560px); min-height: 320px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #0a0d12; }
+  .handstage canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  .handhint { position: absolute; left: 10px; right: 10px; bottom: 8px; pointer-events: none; text-shadow: 0 1px 3px #000; }
+  .handhover { position: absolute; left: 10px; top: 8px; pointer-events: none; color: var(--bone); font-weight: 600; text-shadow: 0 1px 3px #000; }
+  .handside { display: flex; flex-direction: column; gap: 10px; }
+  .handside label { display: block; color: var(--mute); font-size: 12px; }
+  .handside select { width: 100%; margin-top: 3px; background: var(--ink); color: var(--bone); border: 1px solid var(--line2); border-radius: 6px; padding: 6px; }
+  .handside [hidden] { display: none; }
+  .handside .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .handside .bones { font: 600 15px var(--serif); overflow-wrap: anywhere; }
+  .handside ul { list-style: none; padding: 0; margin: 0; border-top: 1px solid var(--line); }
+  .handside li { padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 13px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  .handside li span { flex: 1 1 100%; }
+  .keyline { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--mute); }
+  .keyline i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+
+  /* the parts gallery: pick a part by seeing it (fusion-lab-gallery-ui.ts) */
+  dialog.gal { width: min(1100px, 97vw); }
+  .gal .galtools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .gal .galtools .field { min-width: 180px; }
+  .gal .galtools .grow { flex: 1; }
+  .gal .galbody { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 12px; align-items: start; }
+  .galgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; max-height: min(62vh, 560px); overflow: auto; padding: 2px; align-content: start; }
+  .galcard { background: var(--raise); border: 1px solid var(--line); border-radius: 8px; padding: 6px; display: flex; flex-direction: column; gap: 3px; text-align: left; min-width: 0; }
+  .galcard:hover, .galcard:focus-visible { border-color: var(--lit); background: var(--lit-bg); }
+  .galcard .pic { aspect-ratio: 1; background: var(--stage); border-radius: 6px; display: grid; place-items: center; overflow: hidden; color: var(--mute); font-size: 11px; }
+  .galcard .pic img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+  .galcard b { font-weight: 600; overflow-wrap: anywhere; }
+  .galcard .hint { font-size: 11px; color: var(--mute); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .galcard.weak .hint { color: var(--warn); }
+  .galprev { background: var(--stage); border: 1px solid var(--line); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 6px; position: sticky; top: 0; }
+  .galprev .pic { aspect-ratio: 1; display: grid; place-items: center; color: var(--mute); font-size: 12px; }
+  .galprev img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+  @media (max-width: 760px) { .gal .galbody { grid-template-columns: 1fr; } .galprev { display: none; } }
+
+  /* the picker */
+  dialog { background: var(--panel); color: var(--bone); border: 1px solid var(--line2); border-radius: 12px; padding: 0; width: min(460px, 94vw); box-shadow: 0 20px 60px rgba(0, 0, 0, .6); }
+  dialog::backdrop { background: rgba(5, 7, 10, .62); }
+  .dlg { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .dlg h3 { margin: 0; font: 600 18px var(--serif); }
+  .dlg input { width: 100%; }
+  .list { list-style: none; margin: 10px 0 0; padding: 0; max-height: min(52vh, 420px); overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+  .list li { margin: 0; padding: 7px 10px; display: flex; flex-direction: column; cursor: pointer; border-bottom: 1px solid var(--line); }
+  .list li:last-child { border-bottom: 0; }
+  .list li.on { background: var(--lit-bg); box-shadow: inset 3px 0 0 var(--lit); }
+  .list li:hover:not(.off) { background: var(--raised); }
+  .list li.off { cursor: default; color: var(--mute); }
+  .list li .why2 { font-size: 12px; color: var(--mute); }
+  .list li.own { font-style: italic; }
+  .side { display: grid; gap: 8px; }
+  .side button { text-align: left; padding: 10px 12px; background: var(--raised); border: 1px solid var(--line2); border-radius: 8px; }
+  .side button:hover, .side button:focus-visible { border-color: var(--lit); }
+  .side button b { display: block; font: 600 15px var(--serif); }
+  /* the message line: what is happening, what happened, what went wrong (fusion-lab-notify.ts) */
+  .msgline { position: sticky; top: 0; z-index: 15; min-height: 32px; margin-bottom: 8px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font-size: 13px; display: flex; align-items: center; gap: 8px; }
+  .msgline.working { border-color: var(--lit); }
+  .msgline.working::before { content: ""; width: 12px; height: 12px; border: 2px solid var(--line2); border-top-color: var(--lit); border-radius: 50%; animation: spin .9s linear infinite; flex: none; }
+  .msgline.ok { border-color: var(--ok); }
+  .msgline.error { border-color: var(--err); background: var(--err-bg); }
+  .msgline.error .msgtext { color: var(--fg); }
+  .msgline:not(.working):not(.ok):not(.error) { color: var(--mute); }
+  .btn.busy { position: relative; cursor: progress; }
+  .btn.busy::after { content: ""; display: inline-block; width: 11px; height: 11px; margin-left: 8px; vertical-align: -1px; border: 2px solid currentColor; border-top-color: transparent; border-radius: 50%; animation: spin .9s linear infinite; }
+  @media (prefers-reduced-motion: reduce) { .msgline.working::before, .btn.busy::after { animation: none; } }
+  #colours .panel-head { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+  #colours .panel-head h2 { display: none; }
 </style>
 </head>
 <body>
-<header><b>Fusion Lab</b> <span class="small">dev page. Needs the helper server on port 8791 (see DW2003-INDEX.md). Models and favourites are private, never committed.</span>
-  <span id="helper" class="small"></span></header>
-<main>
-  <div>
-    <section>
-      <h2>1. Base Digimon</h2>
-      <input id="base" list="all" size="40" placeholder="type a name, e.g. Greymon" autocomplete="off">
-      <button id="random">Random</button>
-      <div id="why" class="small"></div>
-      <div id="baseWarn" class="warn"></div>
-      <div class="small">Earlier fusions can be a base too: they are listed as "fusion m99...".</div>
-      <div class="small" id="rookieNote"></div>
-    </section>
-    <section>
-      <h2>2. Parts to replace</h2>
-      <div id="rows"></div>
-      <button id="addRow">Add part row</button>
-    </section>
-    <section>
-      <h2>3. Build</h2>
-      <button id="build">Build fusion</button> <span id="status" class="small"></span>
-      <div id="error" class="err"></div>
-      <div id="summary"></div>
-      <details><summary class="small">fuse.py output</summary><pre id="raw"></pre></details>
-    </section>
-    <section>
-      <h2>Battle data</h2>
-      <button id="battleBtn">Show battle data</button> <span class="small">stats, kept resistances, attacks and why, who may fuse. Shown after every build.</span>
-      <div id="battle"></div>
-    </section>
-    <section>
-      <h2>4. Name and save</h2>
-      <input id="favName" placeholder="name" size="24"> <button id="save" disabled>Save to favourites</button>
-      <span id="saveMsg" class="small"></span>
-    </section>
+<header class="bar">
+  <h1>Fusion Lab</h1>
+  <nav class="steps" id="steps" role="tablist" aria-label="Steps">
+    <button type="button" role="tab" id="tab1" data-step="1" aria-selected="true" aria-controls="step1"><b>1 Body</b><span>pieces</span></button>
+    <button type="button" role="tab" id="tab2" data-step="2" aria-selected="false" aria-controls="step2" tabindex="-1"><b>2 Colours</b><span>palettes</span></button>
+    <button type="button" role="tab" id="tab3" data-step="3" aria-selected="false" aria-controls="step3" tabindex="-1"><b>3 Name</b><span>ideas</span></button>
+    <button type="button" role="tab" id="tab4" data-step="4" aria-selected="false" aria-controls="step4" tabindex="-1"><b>4 Save / Boss</b><span>library</span></button>
+  </nav>
+  <span class="grow"></span>
+  <button class="btn" id="random" type="button">Random</button>
+  <button class="btn" id="markOpen" type="button" title="Open any Digimon in 3D and mark a piece's bones yourself">Mark pieces by hand</button>
+  <button class="btn" id="libOpen" type="button" aria-controls="drawer" aria-expanded="false">Library <span class="badge" id="libCount">0</span></button>
+  <span id="helper" class="small">connecting...</span>
+</header>
+<div class="msgline" id="msg" role="status" aria-live="polite"><span class="msgtext" id="msgText"></span></div>
+
+<div class="work">
+  <section class="left" aria-label="3D view">
+    <div class="stagebox">
+      <iframe id="viewer" title="3D result" src="about:blank"></iframe>
+      <div class="veil" id="veil" role="status"><div class="spin"></div><b>Building...</b><span class="small" id="veilNote">A build takes 6 to 12 seconds.</span></div>
+      <div class="stagefoot"><span>Click a part of the model to work on it.</span><span id="resId"></span></div>
+    </div>
+    <div class="buildbar">
+      <div class="row">
+        <button class="btn main" id="build" type="button">Build</button>
+        <span id="stale" class="stale"></span>
+        <span class="grow"></span>
+        <span id="status" class="small"></span>
+      </div>
+      <div class="live" id="live"></div>
+      <div id="problems" class="problems"></div>
+      <div id="error" class="err errbox"></div>
+      <details class="fold" id="summaryFold" open>
+        <summary>Check summary</summary>
+        <div class="inner"><div id="summary" class="small"></div></div>
+      </details>
+    </div>
+  </section>
+
+  <section class="steppanel" id="panel">
+    <div class="step" id="step1" role="tabpanel" aria-labelledby="tab1">
+      <h2>1 Body <small>Pick a part on the model or in the list.</small></h2>
+      <div class="sec" id="torsoBox"></div>
+      <div class="sec"><h3>Pieces</h3><div class="plate" id="grid"></div></div>
+      <div class="sec" id="editor"><p class="small editorEmpty" id="editorEmpty">Nothing selected. Pick a piece and only its controls open here.</p></div>
+      <p class="small" id="sideNote"></p>
+      <div id="randomWhy" class="small"></div>
+      <details class="fold" id="swapFold">
+        <summary>Swap a part by bones</summary>
+        <div class="inner">
+          <div class="small">Give any bone of the torso the bones of another Digimon: arms, extra arms, capes, horns, anything.</div>
+          <div id="swapRows" class="swaprows"></div>
+          <div><button class="btn" id="swapOpen" type="button" title="Click any bone of the torso Digimon and give it the bones of another Digimon: arms, extra arms, capes, horns, anything">Swap a part...</button></div>
+        </div>
+      </details>
+    </div>
+
+    <div class="step" id="step2" role="tabpanel" aria-labelledby="tab2" hidden>
+      <h2>2 Colours <small>Each piece has its own colour cards.</small></h2>
+      <div id="colours"></div>
+    </div>
+
+    <div class="step" id="step3" role="tabpanel" aria-labelledby="tab3" hidden>
+      <h2>3 Name <small>Pick a suggestion or type your own.</small></h2>
+      <div class="sec">
+        <label class="small" for="favName">Name of this fusion</label>
+        <input class="field" id="favName" placeholder="Name this fusion" size="22" autocomplete="off" aria-describedby="nameWarn">
+        <div class="note err" id="nameWarn" role="alert" hidden></div>
+      </div>
+      <div class="sec">
+        <h3>Suggestions</h3>
+        <span id="nameIdeas" class="ideas" role="group" aria-label="Suggested names"></span>
+        <div><button class="btn" id="moreNames" type="button" title="Four new name ideas" disabled>More names</button></div>
+      </div>
+      <div class="row"><button class="btn main" id="toStep4" type="button" disabled>Next: save it</button><span class="small">The name is kept when you save in Step 4.</span></div>
+    </div>
+
+    <div class="step" id="step4" role="tabpanel" aria-labelledby="tab4" hidden>
+      <h2>4 Save / Boss <small id="step4Hint">Build first, then save.</small></h2>
+      <div class="sec">
+        <h3>Save</h3>
+        <div class="row"><b id="nameEcho"></b><button class="mini" id="nameEdit" type="button">Change name</button></div>
+        <div class="row">
+          <button class="btn main" id="save" type="button" disabled>Save to library</button>
+          <button class="btn" id="libOpen2" type="button">Open the Library</button>
+          <span id="saveMsg" class="small"></span>
+        </div>
+      </div>
+      <details class="fold" id="bossFold" open>
+        <summary>Boss <span class="badge boss" id="bossBadge" hidden></span></summary>
+        <div class="inner" id="bossBox"></div>
+      </details>
+      <details class="fold" id="battleBox">
+        <summary>Battle data</summary>
+        <div class="inner">
+          <p class="small">Stats, kept resistances, attacks and why, who may fuse. Shown after every build.</p>
+          <div><button class="btn" id="battleBtn" type="button">Show for the current pieces</button></div>
+          <div id="battle"></div>
+          <p class="small" id="rookieNote"></p>
+        </div>
+      </details>
+      <details class="fold" id="rawBox">
+        <summary>Build log (developer)</summary>
+        <div class="inner"><pre id="raw"></pre></div>
+      </details>
+    </div>
+  </section>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" role="dialog" aria-label="Library" aria-modal="true">
+  <div class="row"><h2>Library</h2><span class="grow"></span><button class="btn" id="libClose" type="button">Close</button></div>
+  <div class="msgline" id="libMsg" role="status"><span class="msgtext" id="libMsgText"></span></div>
+  <input class="field" id="libQ" placeholder="Search by name or Digimon" aria-label="Search the Library" autocomplete="off">
+  <div class="row"><div class="seg" id="libF" role="group" aria-label="Show"></div></div>
+  <div class="items" id="libItems"></div>
+</aside>
+
+<dialog id="picker" aria-labelledby="pickTitle">
+  <div class="dlg">
+    <h3 id="pickTitle"></h3>
+    <div class="small" id="pickNote"></div>
+    <div id="pickList">
+      <input class="field" id="pickSearch" placeholder="Type a name" autocomplete="off" aria-label="Search Digimon">
+      <ul class="list" id="pickItems" role="listbox"></ul>
+    </div>
+    <div class="side" id="pickSide" hidden></div>
+    <button class="btn" id="pickClose" type="button">Close</button>
   </div>
-  <div>
-    <section>
-      <h2>Result <span id="resId" class="small"></span></h2>
-      <iframe id="viewer" title="model viewer"></iframe>
-    </section>
-    <section>
-      <h2>Favourites</h2>
-      <div id="favs" class="small">none yet</div>
-    </section>
+</dialog>
+
+<dialog id="swap" class="wide" aria-labelledby="swapTitle">
+  <div class="hand">
+    <div class="handbar"><h3 id="swapTitle">Swap by bones</h3><button class="btn" id="swapClose" type="button">Close</button></div>
+    <div class="swapbody">
+      <div class="swapcol">
+        <h4 id="swapBaseHead"></h4>
+        <div class="handstage swapstage" id="swapBaseStage"><div class="handhover" id="swapBaseHover"></div></div>
+        <div id="swapBaseText" class="small"></div>
+        <div class="row"><button class="btn" id="swapBaseClear" type="button">Clear the choice</button></div>
+      </div>
+      <div class="swapcol">
+        <h4 id="swapDonorHead"></h4>
+        <div class="handstage swapstage" id="swapDonorStage"><div class="handhover" id="swapDonorHover"></div></div>
+        <div id="swapDonorText" class="small"></div>
+        <div class="swapask" id="swapAsk"></div>
+        <div class="row"><button class="btn main" id="swapPartPick" type="button" disabled title="See the matching part of every Digimon and click the one you want">Pick from the parts gallery</button><button class="btn" id="swapDonorPick" type="button">Choose a Digimon...</button></div>
+      </div>
+    </div>
+    <div class="row"><button class="btn main" id="swapGo" type="button" disabled>Swap</button><button class="btn" id="swapSizeOnly" type="button" disabled title="Keep the torso's own part and only change its size">Only change its size</button><button class="btn" id="swapAddHere" type="button" disabled title="Keep every torso bone and hang the donor's part on the lit torso bone, as a new piece">Add here</button></div>
   </div>
-</main>
-<datalist id="all"></datalist>
+</dialog>
+
+<dialog id="gallery" class="gal wide" aria-labelledby="galTitle">
+  <div class="hand">
+    <div class="handbar"><h3 id="galTitle">Parts gallery</h3><button class="btn" id="galClose" type="button">Close</button></div>
+    <div class="galtools">
+      <div class="seg" id="galChips" role="group" aria-label="Kind of part"></div>
+      <input class="field" id="galSearch" placeholder="Search by name" autocomplete="off" aria-label="Search the Digimon names">
+      <label class="small">Order <select class="field" id="galSort" aria-label="Order"><option value="fit">Best fit first</option><option value="name">By name</option></select></label>
+      <span class="grow"></span>
+      <button class="btn" id="galByName" type="button">Pick by Digimon name</button>
+    </div>
+    <div class="small" id="galNote" role="status"></div>
+    <div class="galbody">
+      <div class="galgrid" id="galGrid"></div>
+      <aside class="galprev" id="galPrev" aria-label="Preview"><div class="pic" id="galPrevPic">Point at a part to see it larger.</div><b id="galPrevName"></b><div class="small" id="galPrevHint"></div></aside>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="hand" class="wide" aria-labelledby="handTitle">
+  <div class="hand">
+    <div class="handbar"><h3 id="handTitle"></h3><button class="btn" id="handClose" type="button">Close</button></div>
+    <div class="handbody">
+      <div class="handstage" id="handStage"><div class="handhover" id="handHover"></div><div class="handhint small" id="handHint"></div></div>
+      <div class="handside">
+        <div id="lookPane" hidden>
+          <p class="small" id="lookText"></p>
+          <label id="lookSelWrap">Part to use<select id="lookSel"></select></label>
+          <div id="lookNote" class="small"></div>
+          <div class="row" style="margin-top: 10px">
+            <button class="btn main" id="lookUse" type="button">Use this piece</button>
+            <button class="btn" id="lookMark" type="button">Mark by hand</button>
+            <button class="btn" id="lookBack" type="button">Back</button>
+          </div>
+        </div>
+        <div id="markPane" hidden>
+          <label>This piece is the<select id="markPiece"></select></label>
+          <div>Bones: <span class="bones" id="markBones">none yet</span></div>
+          <div class="row">
+            <button class="btn" id="markUndo" type="button">Undo</button>
+            <button class="btn" id="markClear" type="button">Clear</button>
+            <button class="btn main" id="markSave" type="button">Save</button>
+          </div>
+          <div id="markNote" class="small"></div>
+          <div class="keyline"><span><i style="background:#f0b04a"></i>selected</span><span><i style="background:#7fa8e8"></i>marked before</span></div>
+          <div class="small">Left and right are the Digimon's own.</div>
+          <ul id="markSaved"></ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</dialog>
+<script type="importmap">{"imports":{"three":"./lib3d/three.module.js"}}</script>
 <script type="module" src="fusion-lab.js"></script>
 </body>
 </html>

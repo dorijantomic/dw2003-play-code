@@ -17,7 +17,7 @@ goes only to the git-ignored web/assets/data/fusion_lab_bosses.json.
                  back stay with the whole body). A swapped part's techniques come from the
                  donor; the technique plays on the base model's clip slot of the same number.
   who may fuse   not one of the 8 evolution-line roots (the rookies); and, for a species that HAS an enemies.json
-                 row, not the lowest stat-total tier of tools/build_extra_species.py (tier_of, tier 1).
+                 row, and not a Digimon the disc's own card list (card_catalog.json) puts at the Rookie stage.
   variant model  a model whose name is another model of the same Digimon ("MetalGreymon2" = MetalGreymon, found by
                  variant_of()) takes that species' stats: its enemies.json row, or its form row when it has none.
   no enemy row   (the partner forms: Greymon, WarGreymon, Angemon, Beelzemon ...) stats = digimon.json /
@@ -26,16 +26,24 @@ goes only to the git-ignored web/assets/data/fusion_lab_bosses.json.
                  to enemy size: the stat TOTAL becomes the median total of the enemies.json rows of the same stage
                  (stage_medians()), split by the form's own base + growth shares. enemies.json rows are untouched.
                  Fight = tech_basic, special 1 = tech_signature, special 2 empty (the form row's own fields).
+  DNA-only form  Agunimon, BladeGarurumon, AncientGreymon: digimon.json has only an all-1 stub (no stats, no techniques) and no
+                 record of evolutions.json leads to them: the disc only makes them as the result of a Jogress (DNA) action
+                 (jogress_scripts.json). dna_sources() reads the Digimon that fuse into each; level = the highest of theirs (the
+                 same "highest source" rule as a record with source forms), stat shares and resistances = the sources' own
+                 numbers at their own levels, Fight / special 1 = the highest-level source's own (dna_form_row()).
   boss record    level = highest level any part's Digimon is met at in field_encounters.json (a part with no enemy
                  row: its form level above), HP = the parts' strongest-screen HP added (the original two-screen add
                  rule; a part with no enemy row: web/battle.js enemyHp, max(30, round(str x 2.5 + level x 5)) at its
                  level), stat scale = the highest of those screens' stat_scale (a part with no screen: 16 = identity).
 """
+import fcntl
 import json
 import math
 import os
 import re
+import shutil
 import sys
+import tempfile
 import time
 
 HOME = os.path.expanduser("~")
@@ -48,6 +56,7 @@ MOVES = HOME + "/dw3-knowledge/moves.json"          # research data: read at run
 BOSS_FILE = DATA + "/fusion_lab_bosses.json"        # private: web/assets is git-ignored
 
 sys.path.insert(0, ROOT + "/tools")
+import balance_band as bb                       # noqa: E402  (stage ladder, band and gate for a boss; tools/balance_band.py)
 import build_extra_species as bes                   # noqa: E402  (tier_of, base_tier, STAT_KEYS: the tier rule already in use)
 
 KINDS = ("arms", "legs", "head", "tail", "wings")
@@ -217,6 +226,21 @@ def stage_medians():
 
 
 _lv_memo = {}
+JOGRESS_FILE = DATA + "/jogress_scripts.json"
+
+
+def dna_sources():
+    """{digimon id of a Jogress (DNA) result: sorted ids of the Digimon that fuse into it}, from jogress_scripts.json: each action names the
+    folder of its fused model (fusedPack) and, per member, the digimon.json id of the Digimon that acts (profile)."""
+    ids = {n: x[0]["id"] for n, x in form_table().items()}
+    out = {}
+    for a in ((cached(JOGRESS_FILE, {}) or {}).get("actions") or {}).values():
+        folder = (a.get("fusedPack") or {}).get("folder")
+        rid = next((ids[n] for n in names_of(folder) if n in ids), None) if folder else None
+        srcs = sorted({m["profile"] for m in a.get("members", []) if isinstance(m.get("profile"), int)})
+        if rid is not None and srcs and rid not in srcs:
+            out[rid] = srcs
+    return out
 
 
 def form_levels():
@@ -231,7 +255,7 @@ def form_levels():
       * the form's level is the LOWEST such value over all its records in all 8 lines (the earliest the game lets
         the form exist). Unreachable forms get no level.
     """
-    key = tuple(os.path.getmtime(f) if os.path.exists(f) else 0 for f in (DATA + "/evolutions.json", EXTRA_FILE))
+    key = tuple(os.path.getmtime(f) if os.path.exists(f) else 0 for f in (DATA + "/evolutions.json", EXTRA_FILE, JOGRESS_FILE))
     if _lv_memo.get("key") == key:
         return _lv_memo["val"]
     lines = (cached(DATA + "/evolutions.json", {}) or {}).get("lines", [])
@@ -262,7 +286,15 @@ def form_levels():
             old = lv.get(r["to"])
             if old is None or cand[0] < old[0]:
                 lv[r["to"]] = cand; changed = True
-    val = {"level": lv, "roots": roots}
+    dna = {}
+    for rid, srcs in dna_sources().items():
+        if rid in lv:       # an ordinary record already gives this form a level (Paildramon ...): that stays
+            continue
+        if all(x in lv and lv[x][0] is not None for x in srcs):
+            n = max(lv[x][0] for x in srcs)
+            lv[rid] = (n, "DNA (Jogress) result only, no evolution record leads to it: the highest level of the Digimon that fuse into it, %d" % n)
+            dna[rid] = srcs
+    val = {"level": lv, "roots": roots, "dna": dna}
     _lv_memo["key"] = key; _lv_memo["val"] = val
     return val
 
@@ -290,6 +322,9 @@ def form_row(name):
     if lvl is None or lvl[0] is None:
         return None
     L = lvl[0]
+    dna_ids = form_levels()["dna"].get(f["id"])
+    if dna_ids:
+        return dna_form_row(name, f, fname, lvl, dna_ids)
     raw = {k: f[k] + f["growth"][k] * (L - 1) for k in STATS}
     stage = stage_of_level(L)
     med = stage_medians().get(stage)
@@ -314,10 +349,56 @@ def form_row(name):
     return row
 
 
+def dna_form_row(name, f, fname, lvl, src_ids):
+    """form_row() of a DNA-only form (see the module docstring): the profile's own numbers are an all-1 stub, so every number comes from the
+    Digimon that fuse into it, each at its own form level."""
+    L = lvl[0]
+    byid = {x[0]["id"]: x[0] for x in form_table().values()}
+    lv = form_levels()["level"]
+    src = sorted((byid[i] for i in src_ids), key=lambda x: (-lv[x["id"]][0], x["id"]))      # strongest first, then the lowest id
+    own = lambda x, k: x[k] + x["growth"][k] * (lv[x["id"]][0] - 1)
+    raw = {k: sum(own(x, k) for x in src) for k in STATS}
+    stage = stage_of_level(L)
+    med = stage_medians().get(stage)
+    raw_total = sum(raw.values())
+    if med and raw_total > 0:
+        row = {k: int(math.floor(raw[k] * med[0] / raw_total + 0.5)) for k in STATS}
+    else:
+        row = dict(raw); med = None
+    mean = lambda vals: int(math.floor(sum(vals) / float(len(vals)) + 0.5))
+    row["resistances"] = {e: mean([x["resistances"][e] + x["resistance_growth"][e] * (lv[x["id"]][0] - 1) for x in src]) for e in ELEMS}
+    row["status_resist"] = {k: mean([x["status_resist"][k] for x in src]) for k in f["status_resist"]}
+    fam = {}
+    for x in src:
+        fam[x["family"]] = fam.get(x["family"], 0) + 1
+    row["digimon_type"] = sorted(fam, key=lambda k: (-fam[k], min(x["id"] for x in src if x["family"] == k)))[0]
+    row["drop_item"] = 0; row["drop_rate"] = 0
+    lead = next((x for x in src if x.get("tech_basic") and x.get("tech_signature")), None) or src[0]
+    row["attack"] = lead.get("tech_basic") or 0; row["move_1"] = lead.get("tech_signature") or 0; row["move_2"] = 0
+    names = [x["name"] for x in src]
+    row["_form"] = {
+        "name": name, "id": f["id"], "level": L, "file": fname, "level_rule": lvl[1],
+        "stage": stage, "stage_median": med[0] if med else None, "stage_rows": med[1] if med else 0, "raw_total": raw_total,
+        "stats": {k: ("%d = %d x %g / %d (the sources' %s added: %d; stage median %g)" % (row[k], raw[k], med[0], raw_total, k, raw[k], med[0]))
+                  if med else "%d = the sources' %s added" % (row[k], k) for k in STATS},
+        "hp": fallback_hp(row["str"], L), "mp": fallback_mp(row["spt"], L),
+        "dna": {"sources": names, "lead": lead["name"], "family_from": "the most common family of the sources (a tie: the lowest id)",
+                "moves_from": [lead["name"]]},
+    }
+    return row
+
+
 # ---- who may fuse ---------------------------------------------------------------------
 
+def card_rookie_names():
+    """Names the disc's own card list (web/assets/data/card_catalog.json, field `stage`) puts at the Rookie stage: the lore rule is "no rookies"."""
+    cards = (cached(DATA + "/card_catalog.json", {}) or {}).get("cards", [])
+    return {c["name"] for c in cards if c.get("stage") == "rookie" and c.get("name")}
+
+
 def species_block(folder):
-    """Why this species may not be fused, or None. Line roots always; the tier-1 rule only with an enemy row."""
+    """Why this species may not be fused, or None. The lore rule is "no rookies": the 8 evolution-line roots of evolutions.json, and any
+    Digimon the disc's card list calls Rookie (the wild Kunemon, Betamon ...). A Champion with a low enemy stat total (Airdramon) is not a rookie."""
     names = names_of(folder)
     vr = variant_of(folder)
     if vr:                          # another model of a Digimon: its rules are that Digimon's
@@ -327,13 +408,13 @@ def species_block(folder):
     if hit:
         return ("blocked by the line-root rule: %s is one of the %d evolution-line roots in evolutions.json "
                 "(the rookies)." % (hit[0], len(rk)))
+    cr = card_rookie_names()
+    hit = [n for n in names if n in cr]
+    if hit:
+        return "blocked by the rookie rule: %s is a Rookie in the game's own card list (no rookies may be fused)." % hit[0]
     en = enemies()
     for n in names:
         if n in en and n != "Null":
-            total = sum(en[n][k] for k in STATS)
-            if bes.tier_of(total) == 1:
-                return ("blocked by the lowest-tier rule: %s has an enemy stat total of %d, below %d = tier 1, the "
-                        "lowest tier tools/build_extra_species.py uses (rookie-like)." % (n, total, bes.TIER_CUTS[0][0]))
             return None
     forms = form_table()
     for n in names:
@@ -380,6 +461,10 @@ def species_node(folder):
                 name = variant["enemy"]
     ms = moves_species(folder) or {}
     tech = {t["id"]: t for t in ms.get("techniques", [])}
+    for sn in (((row or {}).get("_form") or {}).get("dna") or {}).get("moves_from", []):     # a DNA-only form has no moves.json entry: its lead source's
+        sf = model_map().get(sn) or next((model_map().get(m) for m, d in MODE_ALIASES.items() if d == sn), None)
+        for t in ((moves_species(sf) or {}).get("techniques", []) if sf else []):
+            tech.setdefault(t["id"], t)
     if variant:     # the species' own model may list techniques this model's moves.json does not
         sf = model_map().get(variant["species"])
         for t in ((moves_species(sf) or {}).get("techniques", []) if sf else []):
@@ -407,66 +492,287 @@ def node(folder):
     if not is_fusion_folder(folder):
         return species_node(folder)
     info = read_json("%s/%s/build_info.json" % (FUS, folder), {})
-    ops = [{"part": o.get("kind"), "donor": os.path.basename(os.path.dirname(o.get("donor_path", ""))) or o.get("donor")}
-           for o in info.get("ops", [])]
+    ops = [{"part": o.get("kind"), "donor": os.path.basename(os.path.dirname(o.get("donor_path", ""))) or o.get("donor"),
+            "side": o.get("side"), "donor_side": o.get("donor_side"),
+            "base_bones": o.get("base_bones"), "donor_bones": o.get("donor_bones"), "mirrored": bool(o.get("mirrored"))}
+           for o in info.get("ops", []) if not o.get("own")]      # an own piece (only its size changed) brings no donor
+    ops += [{"part": a.get("kind"), "donor": os.path.basename(os.path.dirname(a.get("donor_path", ""))) or a.get("donor"),
+             "side": a.get("side"), "donor_side": a.get("donor_side"), "base_bones": [], "donor_bones": a.get("donor_bones"),
+             "mirrored": bool(a.get("mirrored")), "add": True} for a in info.get("adds", [])]      # a piece ADDED to a torso that lacked it (fuse.py --add)
     r = compute_node(info.get("base"), ops)
     r["folder"] = folder
     return r
 
 
+def donors_by_kind(ops):
+    """{kind: [donor folder, ...]} in op order; a donor once per kind (two sides from one donor = one entry); two donors on one kind keep both."""
+    out = {}
+    for o in ops:
+        k = o.get("part")
+        if k in KINDS:
+            lst = out.setdefault(k, [])
+            if o["donor"] not in lst: lst.append(o["donor"])
+    return out
+
+
+OTHER_SIDE = {"left": "right", "right": "left"}
+
+
+def donated_sides(ops, kind, donor):
+    """[(donor side, side it landed on)] of the pieces of `kind` that `donor` gave: a pair op gives left->left and right->right, a one-side op
+    gives donor_side -> side (a mirrored piece lands on the other side)."""
+    out = []
+    for o in ops:
+        if o.get("part") != kind or o.get("donor") != donor: continue
+        side = o.get("side")
+        if not side: out += [("left", "left"), ("right", "right")]
+        else: out.append((o.get("donor_side") or side, side))
+    return out
+
+
+def carry_arm_emitter(emitter, sides):
+    """The emitter of a donor technique after the donor's arms were moved: 'left-arm' follows the piece to the side it landed on;
+    a technique whose arm was not taken, or 'both-arms' with only one arm taken, is not carried (None). Other emitters stay as they are."""
+    got = dict(sides)
+    if emitter in ("left-arm", "right-arm"):
+        d = emitter.split("-")[0]
+        return got[d] + "-arm" if d in got else None
+    if emitter == "both-arms":
+        return emitter if {"left", "right"} <= set(got) else None
+    return emitter
+
+
+# ---- swap-by-bones pieces: what part is it, so which techniques come with it -----------------
+
+BODIES_FILE = HOME + "/dw3-knowledge/bodies.json"
+
+
+def bodies_record(folder):
+    """The bodies.json record of a model with its arm and leg chains the right way round (B094: ~/dw3-fusion/tools/body_roles.py decides by the game
+    rest pose; bodies.json swaps them on 18 models), or None when bodies.json does not know the model."""
+    if FUS + "/tools" not in sys.path: sys.path.insert(0, FUS + "/tools")
+    import body_roles   # noqa: E402
+    return body_roles.record(folder)
+OVERRIDE_FILE = FUS + "/part_overrides.json"        # pieces marked by hand (Lab "mark a piece"): {model: {"arms-left": [bones], ...}}
+CHAIN_KIND = (("arm", "arms"), ("leg", "legs"), ("wing", "wings"), ("tail", "tail"))
+PIECE_SHARE = 0.5           # a piece is a part when at least this share of its bones lie inside that part
+_part_cache = {}
+
+
+def bone_list(v):
+    """A bone list as the Lab sends it ([5, 6]) or fuse.py records it ([[5, 6]]): the sorted set of bone numbers."""
+    out = set()
+    for x in (v if isinstance(v, (list, tuple)) else [v]):
+        if isinstance(x, (list, tuple)):
+            out.update(bone_list(x))
+        elif isinstance(x, int) and not isinstance(x, bool):
+            out.add(x)
+    return sorted(out)
+
+
+def hand_marked(folder):
+    """[(kind, side, bone set)] of the pieces marked by hand on `folder` (~/dw3-fusion/part_overrides.json; FUSE_OVERRIDES like fuse.py)."""
+    raw = cached(os.environ.get("FUSE_OVERRIDES") or OVERRIDE_FILE, {}) or {}
+    out = []
+    for pid, bs in ((raw.get(folder) if isinstance(raw, dict) else None) or {}).items():
+        kind, _, side = str(pid).partition("-")
+        if kind in KINDS and isinstance(bs, list) and bone_list(bs):
+            out.append((kind, side or None, set(bone_list(bs))))
+    return out
+
+
+def body_parts(rec):
+    """[(kind, side, bone set)] from a bodies.json record: its limb chains (armL, legR2, wingC, tail...) and the head bone(s)."""
+    out = []
+    for name, v in (rec.get("chains") or {}).items():
+        for pre, kind in CHAIN_KIND:
+            if name.startswith(pre):
+                tag = name[len(pre):len(pre) + 1]
+                out.append((kind, {"L": "left", "R": "right"}.get(tag), set(bone_list(v))))
+                break
+    roles = {int(r["i"]): r.get("r") for r in rec.get("boneList", [])}
+    head = {i for i, r in roles.items() if r in ("head", "jaw")} or {i for i, r in roles.items() if r == "body"}   # "body" = a blob that IS the head
+    if head:
+        out.append(("head", None, head))
+    return out
+
+
+def analysed_parts(folder):
+    """The same list for a model bodies.json does not know (a built fusion, an unscanned model): what fuse.py finds on it."""
+    sys.path.insert(0, FUS + "/tools")
+    import fuse         # noqa: E402  (the Lab's own builder; ~/dw3-fusion/tools)
+    a = fuse.analyse(fuse.load_model(folder))
+    out = []
+    for kind in KINDS:
+        for u in a.units[kind]:
+            sides = u.get("sides") or [None] * len(u["chains"])
+            for s, ch in zip(sides, u["chains"]):
+                out.append((kind, s, set(fuse.group_bones(ch))))
+    return out
+
+
+def piece_parts(folder):
+    """[(kind, side, bone set)] of the technique-bearing parts of a model: the pieces marked by hand first (they replace the same part), then
+    bodies.json, or fuse.py's own finding for a model bodies.json has no record of. None when the parts cannot be read."""
+    key = (folder, os.path.getmtime(OVERRIDE_FILE) if os.path.exists(OVERRIDE_FILE) else 0)
+    if key in _part_cache:
+        return _part_cache[key]
+    rec = bodies_record(folder)
+    try:
+        parts = body_parts(rec) if rec else analysed_parts(folder)
+    except Exception:           # fuse.py could not read the model: the caller says so in words
+        parts = None
+    if parts is not None:
+        marked = hand_marked(folder)
+        mine = {(k, s) for k, s, _ in marked}
+        parts = [p for p in parts if (p[0], p[1]) not in mine and not (p[0] in ("head", "tail") and (p[0], None) in mine)] + marked
+    _part_cache[key] = parts
+    return parts
+
+
+def kinds_of_piece(folder, bones):
+    """[(kind, side)] of the parts of `folder` the piece `bones` lies in (None when the parts cannot be read)."""
+    parts = piece_parts(folder)
+    if parts is None:
+        return None
+    bs = set(bones)
+    hits = []
+    for kind, side, pb in parts:
+        if bs and len(bs & pb) / len(bs) >= PIECE_SHARE and (kind, side) not in hits:
+            hits.append((kind, side))
+    return hits
+
+
+def side_of_bones(folder, bones):
+    """'left' / 'right' when the bones of `folder` sit on one side (bodies.json side letters, else the side of the part holding them), else None."""
+    rec = bodies_record(folder)
+    bs = set(bones)
+    seen = {{"L": "left", "R": "right"}.get(r.get("s")) for r in (rec or {}).get("boneList", []) if int(r["i"]) in bs}
+    seen.discard(None)
+    if not seen:
+        for kind, side, pb in piece_parts(folder) or []:
+            if side and bs & pb:
+                seen.add(side)
+    return seen.pop() if len(seen) == 1 else None
+
+
+def role_words(folder, bones):
+    """The roles bodies.json gives these bones ('cape', 'shell'...), for the plain-words note."""
+    rec = bodies_record(folder) or {}
+    bs = set(bones)
+    return sorted({r.get("r") for r in rec.get("boneList", []) if int(r["i"]) in bs and r.get("r")})
+
+
+def expand_pieces(base, ops):
+    """Swap-by-bones ops {part:"piece", base_bones, donor, donor_bones, mirror?} become ops of the kind of part the donor bones are (arm, head,
+    tail, wing, leg) so the old rules bring the donor's techniques; an arm keeps its side: the piece lands on the arm whose bones it replaces
+    (the base's own side letters), so a 'left-arm' technique follows it. A piece that is no technique-bearing part adds nothing and the notes say so.
+    Returns (ops with every piece replaced, notes)."""
+    out, notes = [], []
+    for o in ops:
+        if not o.get("donor"): continue      # the torso's own piece with a size (no donor): nothing to add
+        if o.get("part") != "piece":
+            out.append(o)
+            continue
+        donor = o.get("donor")
+        dbones, bbones = bone_list(o.get("donor_bones")), bone_list(o.get("base_bones"))
+        who = node(donor)["label"] if donor else "?"
+        hits = kinds_of_piece(donor, dbones)
+        if hits is None:
+            notes.append("piece from %s (bones %s): the parts of %s could not be read, so no technique is added for it." % (who, ", ".join(map(str, dbones)), who))
+            continue
+        if not hits:
+            roles = role_words(donor, dbones)
+            notes.append("piece from %s (bones %s%s): no technique is fired from it, so no move changes." % (
+                who, ", ".join(map(str, dbones)), ", " + "/".join(roles) if roles else ""))
+            continue
+        added = bool(o.get("add"))      # an added piece replaces nothing: it has no base bones, and an arm keeps the donor's own side
+        lands = None if added else side_of_bones(base, bbones)
+        flipped = o.get("mirror") == "yes" or bool(o.get("mirrored"))
+        for kind, dside in hits:
+            op = {"part": kind, "donor": donor}
+            if added: op["add"] = True
+            if kind == "arms":
+                land = lands or (OTHER_SIDE.get(dside, dside) if flipped else dside)
+                op.update(side=land, donor_side=dside or land)
+            out.append(op)
+    return out, notes
+
+
 def compute_node(base, ops):
-    """The fusion of `base` with the donors of `ops` ([{part, donor}], the last op of a kind wins)."""
+    """The fusion of `base` with the donors of `ops` ([{part, side?, donor}]). Every donor of a kind is kept: the first fills the base's
+    slots of that kind, the next ones go into free slots or are named in the notes as left out."""
+    ops, piece_notes = expand_pieces(base, ops)
     bn = node(base)
     label = bn["label"]
     moves = [dict(m, origin="base", reason="the base's own technique (%s)" % SLOT_WORDS[m["slot"]]) for m in bn["moves"]]
     parts = list(bn["participants"])
-    notes = list(bn.get("notes", []))
-    swapped = {}
-    for o in ops:
-        if o.get("part") in KINDS:
-            swapped[o["part"]] = o["donor"]
+    notes = list(bn.get("notes", [])) + piece_notes
+    swapped = donors_by_kind(ops)
     for kind in KINDS:
-        if kind not in swapped:
-            continue
-        dn = node(swapped[kind])
-        for p in dn["participants"]:
-            if all(q["folder"] != p["folder"] for q in parts):
-                parts.append(p)
-        if kind == "legs":
-            notes.append("legs from %s: no technique in moves.json is fired from the legs, so no move changes." % dn["label"])
-            continue
-        gw = GROUP_WORDS[kind]
-        for m in dn["moves"]:
-            if m["group"] == "unknown":
-                notes.append("%s's %s (id %d) has an unknown emitter: not carried over." % (dn["label"], m["name"], m["id"]))
-        cands = [m for m in dn["moves"] if m["group"] == kind and all(m["id"] != x["id"] for x in moves)]
-        had = [i for i, m in enumerate(moves) if m["group"] == kind and m["origin"] == "base"]
-        if not had and not cands:
-            notes.append("%s from %s: neither has a %s technique, so no move changes." % (kind, dn["label"], gw))
-        for i in had:
-            old = moves[i]
-            pick = next((c for c in cands if (c["slot"] == "attack") == (old["slot"] == "attack")), None)
-            if pick is None and cands:
-                pick = cands[0]
-            if pick is None:
-                moves[i] = dict(old, reason="kept the base's %s: %s has no %s technique to put in its place, although the %s "
-                                "now come from %s" % (old["name"], dn["label"], gw, kind, dn["label"]))
+        for donor in swapped.get(kind, []):
+            dn = node(donor)
+            for p in dn["participants"]:
+                if all(q["folder"] != p["folder"] for q in parts):
+                    parts.append(p)
+            if kind == "legs":
+                notes.append("legs from %s: no technique in moves.json is fired from the legs, so no move changes." % dn["label"])
                 continue
-            cands.remove(pick)
-            moves[i] = dict(pick, slot=old["slot"], origin="donor", reason=(
-                "%s's %s technique (emitter %s), because the %s now come from %s; it replaces the base's %s and "
-                "keeps the base's %s slot" % (dn["label"], gw, pick["emitter"], kind, dn["label"], old["name"], SLOT_WORDS[old["slot"]])))
-        used = {m["slot"] for m in moves}
-        for c in cands:
-            free = [s for s in ("move_1", "move_2") if s not in used]
-            if free:
-                used.add(free[0])
-                moves.append(dict(c, slot=free[0], origin="donor", reason=(
-                    "%s's %s technique (emitter %s), added in the free %s: the %s now come from %s"
-                    % (dn["label"], gw, c["emitter"], SLOT_WORDS[free[0]], kind, dn["label"]))))
-            else:
-                notes.append("%s's %s (id %d, %s) was left out: a Digimon has only Fight and two special slots."
-                             % (dn["label"], c["name"], c["id"], gw))
+            gw = GROUP_WORDS[kind]
+            for m in dn["moves"]:
+                if m["group"] == "unknown":
+                    notes.append("%s's %s (id %d) has an unknown emitter: not carried over." % (dn["label"], m["name"], m["id"]))
+            cands = [m for m in dn["moves"] if m["group"] == kind and all(m["id"] != x["id"] for x in moves)]
+            if kind == "arms":
+                sides = donated_sides(ops, kind, donor); kept = []
+                for m in cands:
+                    em = carry_arm_emitter(m["emitter"], sides)
+                    if em is None:
+                        notes.append("%s's %s (id %d, emitter %s) was left out: that arm was not taken from %s." % (dn["label"], m["name"], m["id"], m["emitter"], dn["label"]))
+                    elif em != m["emitter"]:
+                        kept.append(dict(m, emitter=em, flags=m["flags"] + ["emitter moved with the arm: %s -> %s" % (m["emitter"], em)]))
+                    else: kept.append(m)
+                cands = kept
+            only_added = all(o.get("add") for o in ops if o.get("part") == kind and o.get("donor") == donor)
+            if only_added:      # a part ADDED to a torso that had none: nothing of the base is replaced; the donor's Fight stays the donor's
+                for m in [c for c in cands if c["slot"] == "attack"]:
+                    notes.append("%s's %s (id %d) is %s's basic attack, so it is not taken: the Fight stays the base's." % (dn["label"], m["name"], m["id"], gw))
+                cands = [c for c in cands if c["slot"] != "attack"]
+            had = [] if only_added else [i for i, m in enumerate(moves) if m["group"] == kind and m["origin"] == "base"]
+            if kind == "arms" and not only_added:     # the base's technique fired from an arm that stayed the base's own is not replaced
+                landed = {t for _, t in donated_sides(ops, kind, donor)}
+                had = [i for i in had if (moves[i]["emitter"] not in ("left-arm", "right-arm") or moves[i]["emitter"].split("-")[0] in landed)
+                       and (moves[i]["emitter"] != "both-arms" or landed >= {"left", "right"})]
+            if not had and not cands:
+                notes.append(("the %s added from %s fires no technique, so no move changes." % (kind, dn["label"])) if only_added else
+                             "%s from %s: neither has a %s technique, so no move changes." % (kind, dn["label"], gw))
+            for i in had:
+                old = moves[i]
+                pick = next((c for c in cands if (c["slot"] == "attack") == (old["slot"] == "attack")), None)
+                if pick is None and cands:
+                    pick = cands[0]
+                if pick is None:
+                    moves[i] = dict(old, reason="kept the base's %s: %s has no %s technique to put in its place, although the %s "
+                                    "now come from %s" % (old["name"], dn["label"], gw, kind, dn["label"]))
+                    continue
+                cands.remove(pick)
+                moves[i] = dict(pick, slot=old["slot"], origin="donor", reason=(
+                    "%s's %s technique (emitter %s), because the %s now come from %s; it replaces the base's %s and "
+                    "keeps the base's %s slot" % (dn["label"], gw, pick["emitter"], kind, dn["label"], old["name"], SLOT_WORDS[old["slot"]])))
+            used = {m["slot"] for m in moves}
+            for c in cands:
+                free = [s for s in ("move_1", "move_2") if s not in used]
+                if free:
+                    used.add(free[0])
+                    moves.append(dict(c, slot=free[0], origin="donor", reason=(
+                        ("%s's %s technique (emitter %s), added in the free %s: the %s " + ("were" if kind in ("wings", "arms", "legs") else "was")
+                         + " added to this torso from %s, so its technique comes with it"
+                         if only_added else
+                         "%s's %s technique (emitter %s), added in the free %s: the %s now come from %s")
+                        % (dn["label"], gw, c["emitter"], SLOT_WORDS[free[0]], kind, dn["label"]))))
+                else:
+                    notes.append("%s's %s (id %d, %s) was left out: a Digimon has only Fight and two special slots."
+                                 % (dn["label"], c["name"], c["id"], gw))
     for m in moves:
         if m["emitter"] == "unknown" and not any(f.startswith("emitter unknown") for f in m["flags"]):
             m["flags"] = m["flags"] + ["emitter unknown: cannot tell whether a swapped part fires it"]
@@ -498,7 +804,19 @@ def sources_of(parts):
         f = (p["row"] or {}).get("_form")
         v = p.get("variant")
         pre = ("%s: stats from %s (same Digimon, other model). %s. " % (p["name"], v["species"], v["rule"])) if v else ""
-        if f:
+        if f and f.get("dna"):
+            d = f["dna"]
+            how = ("%s has no enemies.json row, and its digimon.json profile is an all-1 stub (no stats, no techniques) with no evolution record leading to it: "
+                   "the game only makes it as a Jogress (DNA) result of %s. So its numbers come from those Digimon: level %d (%s); each stat's share is the "
+                   "sum of the sources' own base + growth x (level - 1) (total %d), %s; resistances and status resists are the sources' average; family = %s. "
+                   "Fight and special 1 are %s's own (digimon.json); special 2 is empty."
+                   % (f["name"], ", ".join(d["sources"]), f["level"], f["level_rule"], f["raw_total"],
+                      ("scaled to the median total %g of the %d enemies.json rows of the %s stage" % (f["stage_median"], f["stage_rows"], f["stage"]))
+                      if f.get("stage_median") else "not scaled (no enemy rows of the %s stage)" % f["stage"], d["family_from"], d["lead"]))
+            out.append({"name": p["name"], "kind": "variant" if v else "form",
+                        "text": pre + ("%s has no enemies.json row. " % v["species"] if v else "") + how,
+                        "stats": ["%s: %s" % (k, x) for k, x in f["stats"].items()]})
+        elif f:
             if f.get("stage_median"):
                 how = ("No enemies.json row, so %s's own base + growth x (level - 1) at level %d gives the shares (total %d), "
                        "scaled to the median total %g of the %d enemies.json rows of the %s stage (level rule: %s)."
@@ -570,7 +888,7 @@ def boss_ready_folder(folder):
 
 
 def battle_data(base, ops):
-    """Everything the Lab page shows for a recipe {base, ops:[{part, donor}]}."""
+    """Everything the Lab page shows for a recipe {base, ops:[{part, side?, donor, donor_side?}]}."""
     ops = [o for o in ops if o.get("part") and o.get("donor")]
     nd = compute_node(base, ops)
     parts = nd["participants"]
@@ -633,20 +951,90 @@ def battle_data(base, ops):
 # ---- the boss file --------------------------------------------------------------------
 
 def read_bosses():
-    return (read_json(BOSS_FILE, {}) or {}).get("bosses", {})
+    """The saved bosses. No file = none yet. A file that exists but cannot be read is an ERROR, never "none": the next save would
+    overwrite every saved boss with one (B063)."""
+    if not os.path.exists(BOSS_FILE):
+        return {}
+    try:
+        with open(BOSS_FILE) as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        raise ValueError("the boss file %s cannot be read (%s). Nothing was changed; fix or move the file, a copy of the last good "
+                         "one is %s.bak" % (BOSS_FILE, e, BOSS_FILE))
+    bosses = data.get("bosses") if isinstance(data, dict) else None
+    if not isinstance(bosses, dict):
+        raise ValueError("the boss file %s has no list of bosses in it. Nothing was changed; a copy of the last good one is %s.bak" % (BOSS_FILE, BOSS_FILE))
+    return bosses
 
 
 def write_bosses(bosses):
+    """Write the whole boss file: to a file of its own name first, flushed to disk, the file it replaces kept as <file>.bak, then renamed over it."""
     os.makedirs(DATA, exist_ok=True)
-    tmp = BOSS_FILE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump({"_comment": "Fusion Lab bosses. PRIVATE and git-ignored (disc-derived). Written by tools/fusion_lab_server.py "
-                               "(Make boss); read by web/battle.js only when F2 -> Extras -> Fusion bosses is on.",
-                   "bosses": bosses}, f, indent=1)
-    os.replace(tmp, BOSS_FILE)
+    fd, tmp = tempfile.mkstemp(prefix="fusion_lab_bosses.", suffix=".tmp", dir=os.path.dirname(BOSS_FILE))
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump({"_comment": "Fusion Lab bosses. PRIVATE and git-ignored (disc-derived). Written by tools/fusion_lab_server.py "
+                                   "(Make boss); read by web/battle.js only when F2 -> Extras -> Fusion bosses is on.",
+                       "bosses": bosses}, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        if os.path.exists(BOSS_FILE):
+            shutil.copyfile(BOSS_FILE, BOSS_FILE + ".bak")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, BOSS_FILE)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
 
 
-def make_boss(model, name, recipe):
+def update_bosses(change):
+    """The one way to change the boss file: take the file lock (other threads and other processes wait), read the file again, let
+    `change(bosses)` edit the dict, and only when it changed write it and check the file now holds every boss that was meant to be in it.
+    Returns what `change` returns. A boss file that cannot be read stops here with a plain error; a write that fails raises."""
+    os.makedirs(DATA, exist_ok=True)
+    with open(BOSS_FILE + ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        bosses = read_bosses()
+        before = json.dumps(bosses, sort_keys=True)
+        result = change(bosses)
+        if json.dumps(bosses, sort_keys=True) != before:
+            write_bosses(bosses)
+            if read_bosses() != json.loads(json.dumps(bosses)):
+                raise ValueError("the boss file %s does not hold what was just saved. Nothing else was changed; a copy of the earlier file is %s.bak" % (BOSS_FILE, BOSS_FILE))
+        return result
+
+
+def boss_model_folder(model, shown, installed):
+    """The model folder a boss made from fusion `model` fights in. `shown` is the model on show in the Lab when Make boss is
+    pressed; `installed` the ids of the fusion's colour variations whose model folder exists. A shown installed variation of
+    this fusion wins (B060); anything else (plain fusion, other fusion, deleted variation) keeps the plain folder."""
+    return shown if shown and shown != model and shown in installed and shown.startswith(model + "_") else model
+
+
+def fair_numbers(blend, moves, stage, authored=None):
+    """The level, scale s and HP a boss gets at `stage` (tools/balance_band.py fit). Never refuses for strength: 100% = the fair
+    fit, which is lowered until the boss is not too strong and says what it gave up. `authored` {strength, hpPct} (percent; the
+    Lab sliders) scales it on purpose. Raises ValueError (plain words) only for no stage, an unknown stage or no damaging move."""
+    if not stage:
+        raise ValueError("pick the stage this boss belongs to first")
+    if not bb.available():
+        raise ValueError("the balance data (digimon.json, progression.json, enemies.json, field_encounters.json) is not on this machine")
+    au = authored or {}
+    try:
+        return bb.fit(blend, moves, stage, strength=float(au.get("strength") or 100), hp_pct=float(au.get("hpPct") or 100), label=au.get("label"))
+    except bb.Refused as e:
+        raise ValueError(str(e))
+
+
+def balance_record(got):
+    """What a boss record stores of a fit: the numbers, whether it is inside the whole band, not too strong, and what it gave up."""
+    bd = got["band"]
+    return dict(got["numbers"], ok=got["safe"], inside_band=got["ok"], reasons=got["reasons"], gave_up=got["gave_up"],
+                band={k: bd[k] for k in ("dmg", "t_win", "ratio", "total_max")})
+
+
+def make_boss(model, name, recipe, shown=None, installed=(), stage=None, authored=None):
     if not LAB_ID_RE.match(model) or not is_fusion_folder(model):
         raise ValueError("model %r is not a built fusion" % model)
     ops = recipe.get("ops") or []
@@ -657,10 +1045,14 @@ def make_boss(model, name, recipe):
     lv = d["level"]
     be = lv["body_entry"]
     ids = {m["slot"]: m["id"] for m in d["moves"]}
+    moves = [ids.get("attack", 0), ids.get("move_1", 0), ids.get("move_2", 0)]
+    got = fair_numbers({k: v["value"] for k, v in d["stats"].items()}, moves, stage, authored)
+    nums = got["numbers"]
     rec = {
-        "id": "lab_" + model, "lab": True, "displayName": name, "body": d["base"], "modelFolder": model,
-        "halves": [p["enemy"] or p["name"] for p in parts], "level": lv["level"], "hp": lv["hp"], "statScale": lv["stat_scale"],
-        "moves": [ids.get("attack", 0), ids.get("move_1", 0), ids.get("move_2", 0)],
+        "id": "lab_" + model, "lab": True, "displayName": name, "body": d["base"], "modelFolder": boss_model_folder(model, shown, installed),
+        "halves": [p["enemy"] or p["name"] for p in parts], "level": nums["level"], "hp": nums["hp"], "statScale": nums["scale"],
+        "moves": moves, "stage": nums["stage"], "balance": balance_record(got),
+        "authored": {"strength": nums["strength"], "hpPct": nums["hp_pct"]},
         "party": dict({"id": be["id"], "level": be["level"], "hp": be["hp"], "mp": be["mp"], "stat_scale": be["stat_scale"]},
                       **({"digimonId": be["digimonId"]} if be.get("digimonId") else {})),
         "preview": {"stats": {k: v["value"] for k, v in d["stats"].items()}, "kept_from": d["kept"]["from"],
@@ -670,14 +1062,40 @@ def make_boss(model, name, recipe):
     rows = {p["name"]: {k: v for k, v in p["row"].items() if k != "_form"} for p in parts if (p["row"] or {}).get("_form")}
     if rows:   # parts with no enemies.json row: the game takes their stat rows from here (web/battle.js fuseIntoBoss)
         rec["rows"] = rows
-    bosses = read_bosses()
-    bosses[rec["id"]] = rec
-    write_bosses(bosses)
+    update_bosses(lambda bosses: bosses.__setitem__(rec["id"], rec))
     return rec
 
 
 def delete_boss(model):
-    bosses = read_bosses()
-    gone = bosses.pop("lab_" + model, None) is not None
-    write_bosses(bosses)
-    return gone
+    return update_bosses(lambda bosses: bosses.pop("lab_" + model, None) is not None)
+
+
+def refit_record(rec, stage, au):
+    """Write the fair numbers of `stage` (default: the boss's own stage) for the boss's CURRENT moves into the record, scaled by the authored
+    strength / HP percent `au` ({strength, hpPct}, label optional). Used by retune_boss and by a theme (new moves = new fair numbers)."""
+    got = fair_numbers(rec["preview"]["stats"], rec["moves"], stage or rec.get("stage"), au)
+    n = got["numbers"]
+    rec.update(level=n["level"], hp=n["hp"], statScale=n["scale"], stage=n["stage"], balance=balance_record(got),
+               authored={"strength": n["strength"], "hpPct": n["hp_pct"]})
+    return got
+
+
+def retune_boss(boss_id, stage=None, strength=None, hp_pct=None, label=None):
+    """Refit a saved boss: the fair numbers of its stage (default: its own stage) scaled by the authored strength / HP percent (default:
+    the ones saved on it, else 100). Same rule as Make boss, never refuses for strength. Writes level, hp, statScale, stage,
+    balance and authored into the record. Returns {"old": {...}, "new": balance record}."""
+    def change(bosses):
+        rec = bosses.get(boss_id)
+        if not rec:
+            raise ValueError("no saved boss %r" % boss_id)
+        au = rec.get("authored") or {}
+        if stage is not None and stage != rec.get("stage"):
+            au = {}       # a new stage starts at its fair fit
+        au = {"strength": strength if strength is not None else au.get("strength", 100),
+              "hpPct": hp_pct if hp_pct is not None else au.get("hpPct", 100)}
+        if label:        # the difficulty picker: solved for that label, the sliders then show where it lies
+            au["label"] = label
+        old = {"level": rec["level"], "hp": rec["hp"], "statScale": rec["statScale"]}
+        refit_record(rec, stage, au)
+        return {"old": old, "new": rec["balance"]}
+    return update_bosses(change)

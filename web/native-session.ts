@@ -73,7 +73,7 @@ export interface NativeUpdateScreen<S> {
     _session: S | null;
     _pending?: boolean;
     _ticks: number;
-    _clock: { advance(seconds: number): Array<{ tick: number }> } | null;
+    _clock: { advanceMenu(seconds: number): Iterable<{ tick: number }> } | null;
     _finish?: () => unknown;
 }
 
@@ -130,7 +130,7 @@ export function updateNativeSession<S extends NativeTickSession<Iterable<unknown
     }
     try {
         const keys = held();
-        for (const frame of screen._clock.advance(dt)) {
+        for (const frame of screen._clock.advanceMenu(dt)) {
             screen._session.tick(keys, frame.tick);
             screen._ticks++;
             if (onFrame) onFrame(screen._session);

@@ -1,5 +1,5 @@
 import { createBattleLayer, releaseBattleLayer } from "../../battle-layer.js";
-import { createBattle3D, resolveModelFolder } from "../../battle3d.js";
+import { createBattle3D, resolveModelFolder, sessionBodyName } from "../../battle3d.js";
 import {
   applyGiantScales,
   giantModeOn,
@@ -152,10 +152,23 @@ async function _init3DRenderer(b: BattleState) {
       const playerName = b.player.profile.name;
       const enemyName  = b.enemy.eStats?.digimon_id ?? b.enemy.profile?.name ?? "";
 
-      const [pFolder, eFolder] = await Promise.all([
+      const [pFolder, bodyFolder] = await Promise.all([
         resolveModelFolder(playerName),
         resolveModelFolder(enemyName),
       ]);
+      // a fusion that opened the fight (fuseAtStart) is drawn as its own built model. The disc has no staging
+      // record (camera shots, slot) for it, so it is staged like its body species (B056: no record = no shot = blank).
+      const fused = b.enemy.fusedModelFolder || null;
+      const eFolder = fused ?? bodyFolder;
+      if (fused && bodyFolder) B.renderer3d?.aliasPlacement(fused, bodyFolder);
+      // a Dev Toolset team slot that is a Fusion Lab fusion (any side of the party) is staged the same way
+      for (const rec of b.playerRecords ?? [b.player]) {
+        const name = rec?.profile?.name;
+        const body = name ? sessionBodyName(name) : null;
+        if (!name || !body) continue;
+        const [own, bodyOf] = await Promise.all([resolveModelFolder(name), resolveModelFolder(body)]);
+        if (own && bodyOf) B.renderer3d?.aliasPlacement(own, bodyOf);
+      }
       if (B.renderer3d) {
         if (pFolder) B.renderer3d.setPlayerDigimon(pFolder);
         if (eFolder) B.renderer3d.setEnemyDigimon(eFolder);
@@ -173,6 +186,8 @@ async function _init3DRenderer(b: BattleState) {
         B.sfx?.play("comcd103");
       }
     } catch (err) {
+      // the 3D layer is dropped and the fight runs on 2D: say why (a silent drop hid B056)
+      console.error("battle 3D layer failed to start:", err);
       releaseBattleLayer();
       B.renderer3d = null; B.offscreen3d = null;
     }
