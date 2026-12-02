@@ -110,7 +110,7 @@ test("recovers: when the page is healthy again look C comes back after the retry
 
 test("fonts failing: pixels, one line naming the failed faces (separate module instance)", async () => {
     warns.length = 0;
-    document.fonts.load = async (f) => { if (f.includes("Russo")) throw new Error("blocked"); return []; };
+    document.fonts.load = async (f) => { if (f.includes("Barlow Semi Condensed")) throw new Error("blocked"); return []; };
     const m = await import("../web/ui-c/index.js?fonts");
     await new Promise((r) => setTimeout(r, 20));
     let painted = 0;

@@ -211,6 +211,7 @@ export function createStatusTranslated(sfx: PackedSfx | null = null, opts: Statu
 
     st.open = (state, entry = "items", onClose = null, homeFlow = false) => {
         const page = PAGES.has(entry) ? entry : "items";
+        uiC.hide(st._uiKey);
         st._homeFlow = homeFlow;
         st._open = true;
         st._entry = page;

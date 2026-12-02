@@ -4,8 +4,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { readSource } from "./helpers/source.js";
-import { composeBook, composeBookHeader, BOOK, isDimRun } from "../web/ui-c/books.js";
-import { composeFooter } from "../web/ui-c/pages.js";
+import { composeBook, BOOK } from "../web/ui-c/books.js";
+import { isDimRun } from "../web/ui-c/read-book.js";
 import { pickPauseScreen, composeBookScreen, composeDemo } from "../web/ui-c/screens.js";
 import { claimFor, CMFONT_DIR, STSTAT_DIR } from "../web/ui-c/claims.js";
 import { PAGE_KEY } from "../web/ui-c/base.js";
@@ -28,21 +28,19 @@ const headerRuns = (active = "GAME") => [
 
 // ------------------------------------------------------------------------------------------------ header
 test("book header: title, L1 / R1 chips, one orange tab, dim tabs", () => {
-    const out = [], used = new Set(), runs = headerRuns("SOUND");
-    composeBookHeader(header(), runs, used, out);
-    assert.equal(by(out, "book.header").shape, "sl");
+    const out = composeBook({ parts: [header()], runs: headerRuns("SOUND") });
+    assert.equal(by(out, "book.header").shape, "band");
     assert.equal(by(out, "book.hdr0.text").text, "OPTIONS");
     assert.equal(by(out, "book.hdr1.text").text, "L1");
     assert.equal(out.filter((d) => d.part === "bookTab").length, 1, "one active tab");
     assert.equal(by(out, "book.hdr4").text, "SOUND");
-    assert.equal(by(out, "book.hdr4").color, "var(--c-orange-ink)");
+    assert.equal(by(out, "book.hdr4").color, null, "the active tab keeps the plate's light ink (C9: amber edge, dark body)");
     assert.equal(by(out, "book.hdr2").color, "var(--c-dim-label)", "GAME is drawn dim (clut 7)");
-    assert.equal(used.size, runs.length, "every header run is taken");
+    assert.ok(!out.some((d) => String(d.key).startsWith("book.OPTIONS@")), "every header run is taken");
 });
 
 test("book header: the R1 chip stays inside x 318 (an edge plate would bleed) and the last tab stops before it", () => {
-    const out = [];
-    composeBookHeader(header(), headerRuns("EFFECTS"), new Set(), out);
+    const out = composeBook({ parts: [header()], runs: headerRuns("EFFECTS") });
     const chip = by(out, "book.hdr6.chip").rect, tab = by(out, "book.hdr5.tab").rect;
     assert.ok(right(chip) <= BOOK.chipMaxX + 1e-9, `chip ends at ${right(chip)}`);
     assert.ok(right(tab) <= chip.x, `tab ends ${right(tab)} after the chip starts ${chip.x}`);
@@ -63,7 +61,7 @@ test("book panel with the cursor: shared rows, the counts line left of the curso
     const head = out.find((d) => d.text === "Met 6/240 Beaten 1");
     assert.ok(head && head.color === "var(--c-dim-label)");
     assert.ok(out.some((d) => d.text === "Kotemon"));
-    assert.ok(out.some((d) => d.part === "cursor"), "the chevron at the focused row");
+    assert.ok(out.some((d) => d.part === "orb"), "the orb at the focused row");
 });
 
 test("rows: false (map book): a C window plate and the chevron alone at the game's cursor", () => {
@@ -87,21 +85,18 @@ test("bars (GLOSSARY strength), arrows and the faint word", () => {
 test("footer: three lines (QUESTS) stay inside the band; text runs to the divider; a word past it (BIT) gets its own room", () => {
     const foot = part("footer", 0, 194, 320, 38);
     const runs = [run("Central Park pest control", 24, 198), run("Report to Leomon in Central Park", 24, 212), run("Reward: 300 BIT", 24, 226)];
-    const out = [];
-    composeFooter(foot, runs, new Set(), out);
-    const lines = out.filter((d) => /^footer\.l\d\.text$/.test(d.key));
+    const out = composeBook({ parts: [foot], runs });
+    const lines = out.filter((d) => /^footer\.l\d$/.test(d.key));
     assert.equal(lines.length, 3);
     for (const l of lines) assert.ok(l.rect.y >= 194 && l.rect.y + l.rect.h <= 232 + 1e-9, `line ${l.key} at ${l.rect.y}`);
     assert.ok(Math.abs(right(lines[0].rect) - dx(1060)) < 1e-6, "the description reaches the right divider");
-    const demo = [];
-    composeFooter(foot, [run("Setup the Battle Digivolve demo", 24, 212), run("99999", 261, 212, { w: 39 }), run("BIT", 300, 212, { w: 21 })], new Set(), demo);
+    const demo = composeBook({ parts: [foot], runs: [run("Setup the Battle Digivolve demo", 24, 212), run("99999", 261, 212, { w: 39 }), run("BIT", 300, 212, { w: 21 })] });
     const bit = demo.find((d) => d.text === "BIT");
     assert.ok(bit.rect.w >= 17, `BIT has ${bit.rect.w} native`);
     assert.ok(right(demo.find((d) => d.text === "Setup the Battle Digivolve demo").rect) <= 261, "the line stops before the number");
     // a hint the game right-aligns to the divider (GLOSSARY "R1 Strength", hintRight 300): right-aligned there, room to grow left
     for (const hintRun of [run("R1 Strength", 223, 212, { w: 77 }), run("R1 Strength", 260, 212, { w: 40, right: 300 })]) {
-        const hint = [];
-        composeFooter(foot, [hintRun], new Set(), hint);
+        const hint = composeBook({ parts: [foot], runs: [hintRun] });
         const h = hint.find((d) => d.text === "R1 Strength");
         assert.equal(h.align, "right");
         assert.equal(h.role, "body", "a right-anchored word is not a number");

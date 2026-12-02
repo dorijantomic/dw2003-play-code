@@ -29,74 +29,102 @@ const runs = (cursor = "[enter]", cursorRow = 0) => [
 ];
 const by = (list, key) => list.find((d) => d.key === key);
 
-// ------------------------------------------------------------------------------------------------ the list
-test("home: nine rows, 14 native apart, 12 high; the cursor row is pushed out 12 native and orange", () => {
+// ------------------------------------------------------------------------------------------------ the list (Concept B C1: clean straight-stacked slanted editorial ribbons)
+const ROW_X = 724;
+const topOf = (i) => 128 + 47 * i;
+test("home: nine slanted editorial ribbons cleanly stacked, focused row breaks out as solid Safety Orange ribbon", () => {
     const d = composePauseHome({ parts: parts(), runs: runs("[enter]", 0) });
     const rows = d.filter((x) => /^row\d+\.plate$/.test(x.key));
     assert.equal(rows.length, 9);
-    rows.forEach((r, i) => { near(r.rect.y, 48 + 14 * i); near(r.rect.h, 12); near(r.rect.x, i === 0 ? 168 : 180); });
-    assert.equal(rows[0].shape, "rowSolid"); assert.equal(rows[0].edge, "var(--c-orange)");
-    assert.equal(rows[1].shape, "row"); assert.equal(rows[1].edge, "var(--c-under)"); assert.equal(rows[1].body, "var(--c-body)");
+    rows.forEach((r, i) => {
+        if (i === 0) { near(r.rect.x, dx(ROW_X - 18), 1e-6); near(r.rect.y, (topOf(0) - 5) / 3); near(r.rect.w, 340 / 3); near(r.rect.h, 50 / 3); return; }
+        near(r.rect.x, dx(ROW_X), 1e-6); near(r.rect.y, topOf(i) / 3); near(r.rect.w, 304 / 3); near(r.rect.h, 40 / 3);
+        assert.ok(r.rect.x + r.rect.w < 320, `row ${i} ends before the stage edge`);
+    });
+    assert.equal(rows[0].shape, "bl"); assert.equal(rows[0].edge, "var(--c-focus)");
+    assert.equal(rows[1].shape, "ribbon"); assert.equal(rows[1].edge, "var(--c-edge)"); assert.equal(rows[1].body, "var(--c-body)");
     const labels = d.filter((x) => /^row\d+\.label$/.test(x.key));
     assert.deepEqual(labels.map((l) => l.text), LABELS);
-    assert.equal(labels[0].color, "var(--c-orange-ink)"); assert.equal(labels[1].color, null);
-    labels.forEach((l, i) => { near(l.rect.x, 188); near(l.rect.y, 48 + 14 * i); assert.equal(l.role, "label"); assert.equal(l.sizeDp, 24); });
+    assert.equal(labels[0].color, "var(--c-gold)"); assert.equal(labels[1].color, null);
+    assert.equal(labels[0].sizeDp, 28); assert.equal(labels[1].sizeDp, 20);
+    assert.equal(by(d, "row0.hint"), undefined, "Concept B removes noisy ENTER hint");
 });
 
-test("home: the pushed-out row follows the game's cursor, on any row", () => {
+test("home: clean open cyberspace behind the command ribbons (no Alloy arc rail or wall)", () => {
+    const d = composePauseHome({ parts: parts(), runs: runs("[enter]", 2) });
+    assert.equal(by(d, "panel.rail"), undefined);
+    assert.equal(by(d, "panel.wall"), undefined);
+    assert.equal(d.some((x) => /^rail\d+\.tick$/.test(x.key)), false);
+});
+
+test("home: the focused orange ribbon and yellow cursor follow the game's cursor, on any row", () => {
     for (const row of [0, 4, 8]) {
         const d = composePauseHome({ parts: parts(), runs: runs("[enter]", row) });
         const rows = d.filter((x) => /^row\d+\.plate$/.test(x.key));
-        rows.forEach((r, i) => assert.equal(r.shape, i === row ? "rowSolid" : "row", `cursor ${row} row ${i}`));
-        near(by(d, "row.cursor").rect.y, 48 + 14 * row + 8 / 3, 1e-6);
+        rows.forEach((r, i) => assert.equal(r.shape, i === row ? "bl" : "ribbon", `cursor ${row} row ${i}`));
+        const orb = by(d, "row.orb").rect;
+        near(orb.y + orb.h / 2, (topOf(row) + 20) / 3, 1e-6);
     }
 });
 
-test("home: the four cursor glyphs are four chevron poses (normal, enlarged, flattened, hidden)", () => {
-    const rect = (tok) => by(composePauseHome({ parts: parts(), runs: runs(tok, 0) }), "row.cursor")?.rect;
-    const n = rect("[enter]"), big = rect("[enter2]"), flat = rect("[select]");
-    near(n.w, 10); near(n.h, 20 / 3);
-    assert.ok(big.w > n.w && big.h > n.h);
-    near(flat.w, n.w); assert.ok(flat.h < n.h);
-    assert.equal(rect("[space2]"), undefined, "no chevron in the hidden pose");
-    const centre = (r) => [r.x + r.w / 2, r.y + r.h / 2];
-    for (const r of [big, flat]) { near(centre(r)[0], centre(n)[0]); near(centre(r)[1], centre(n)[1]); }
+test("home: the cursor orb shows in every pose but the hidden one", () => {
+    const has = (tok) => !!by(composePauseHome({ parts: parts(), runs: runs(tok, 0) }), "row.orb");
+    for (const tok of ["[enter]", "[enter2]", "[select]"]) assert.equal(has(tok), true, tok);
+    assert.equal(has("[space2]"), false, "no orb in the hidden pose");
+    const o = by(composePauseHome({ parts: parts(), runs: runs("[enter]", 0) }), "row.orb");
+    near(o.rect.w, 34 / 3); near(o.rect.h, 34 / 3);
 });
 
-test("home: the wall and the faint MENU word follow the row count", () => {
+test("home: the big editorial MENU watermark sits low right of the cards, fitted inside the stage", () => {
     const d = composePauseHome({ parts: parts(), runs: runs() });
-    const w = by(d, "panel.wall");
-    near(w.rect.x, dx(624)); near(w.rect.y, 40); near(w.rect.h, 440 / 3);
     const t = by(d, "panel.type");
-    assert.equal(t.text, "MENU"); near(t.rect.x, 180); near(t.rect.y, 566 / 3); assert.equal(t.sizeDp, 140);
-    const six = composePauseHome({ parts: parts(), runs: runs().filter((r) => !["GLOSSARY", "OPTIONS", "QUESTS"].includes(r.text)) });
-    near(by(six, "panel.wall").rect.h, 440 / 3 - 3 * 14);
+    assert.equal(t.text, "MENU"); near(t.rect.x, dx(640)); near(t.rect.y, 556 / 3); assert.equal(t.sizeDp, 150); assert.equal(t.fit, true);
+    assert.ok(t.rect.x + t.rect.w <= dx(1280) + 1e-6);
 });
 
 // ------------------------------------------------------------------------------------------------ cards, money, header
-test("home: three party cards from the draw calls and the game's own text", () => {
+test("home: three floating rounded white party cards from the draw calls and the game's own text", () => {
     const d = composePauseHome({ parts: parts(), runs: runs() });
     for (let i = 0; i < 3; i++) {
         const p = by(d, `card${i}.plate`);
-        near(p.rect.x, dx(0)); near(p.rect.y, 17 + 46 * i); near(p.rect.w, 500 / 3); near(p.rect.h, 42);
-        assert.equal(p.shape, "sr");
+        near(p.rect.x, dx(24)); near(p.rect.y, (44 + 136 * i) / 3); near(p.rect.w, 486 / 3); near(p.rect.h, 40);
+        assert.equal(p.shape, "card");
         assert.equal(by(d, `card${i}.slot`).text, `0${i + 1}`);
+        assert.equal(by(d, `card${i}.slot`).align, "center", "the slot number sits inside the concentric ring");
+        const ring = by(d, `card${i}.ring`);
+        assert.equal(ring.dial, true); near(ring.rect.x, dx(36)); near(ring.rect.w, 104 / 3);
     }
     assert.deepEqual([0, 1, 2].map((i) => by(d, `card${i}.name`).text), ["Kotemon", "Renamon", "Patamon"]);
-    assert.equal(by(d, "card0.lv").text, "LV 1");
+    assert.equal(by(d, "card0.lvword").text, "LV"); assert.equal(by(d, "card0.lvword").color, "var(--c-lv)");
+    assert.equal(by(d, "card0.lvnum").text, "1"); assert.equal(by(d, "card0.lvnum").color, "var(--c-gold)");
+    near(by(d, "card0.ring").hp, 1);
     assert.equal(by(d, "card0.hpnum").text, "86/86"); assert.equal(by(d, "card2.hpnum").text, "45/90");
     assert.equal(by(d, "card1.mpnum").text, "40/40");
     assert.equal(by(d, "card0.hplabel").text, "HP"); assert.equal(by(d, "card0.mplabel").text, "MP");
-    near(by(d, "card1.name").rect.x, dx(314)); near(by(d, "card1.name").rect.y, 63 + -2 / 3);
-    assert.equal(by(d, "card0.hpnum").align, "right"); near(by(d, "card0.hpnum").rect.x + by(d, "card0.hpnum").rect.w, dx(466));
+    near(by(d, "card1.name").rect.x, dx(157.5)); near(by(d, "card1.name").rect.y, (44 + 136 + 15.5) / 3);
+    assert.equal(by(d, "card0.hpnum").align, "right"); near(by(d, "card0.hpnum").rect.x + by(d, "card0.hpnum").rect.w, dx(477.5));
     assert.equal(by(d, "card0.mpnum").color, "var(--c-mp)");
+});
+
+test("home: an empty slot (the game's dash glyphs) is a dim flat plate with its number, no dash rows", () => {
+    const dash = (y) => [run("ーーーーー", 55, y + 2), run("ーー", 16, y + 11), run("ーーーー/ーーーー", 45, y + 20, 94), run("ーーーー/ーーーー", 45, y + 29, 94)];
+    const d = composePauseHome({ parts: parts(), runs: [...cardRuns(17, "Kotemon", 1, 86, 86, 38, 38), ...dash(63), ...dash(109), ...runs().filter((r) => r.y < 17 || r.y > 140)] });
+    assert.ok(by(d, "card0.plate")); assert.equal(by(d, "card1.plate"), undefined);
+    for (const i of [1, 2]) {
+        const e = by(d, `card${i}.empty`);
+        assert.equal(e.edge, "var(--c-empty-edge)"); assert.equal(e.shadow, 0); near(e.rect.y, (44 + 136 * i) / 3);
+        assert.equal(by(d, `card${i}.slot`).text, `0${i + 1}`);
+        assert.equal(by(d, `card${i}.name`), undefined); assert.equal(by(d, `card${i}.hpnum`), undefined);
+    }
+    assert.equal(d.some((x) => x.text && /[ー]/.test(x.text)), false, "no dash text reaches the screen");
 });
 
 test("home: the bar ratios are parsed from the two number runs, hidden when the card shows none", () => {
     const d = composePauseHome({ parts: parts(), runs: runs() });
     near(by(d, "card0.hpbar").ratio, 1); near(by(d, "card2.hpbar").ratio, 0.5); near(by(d, "card2.mpbar").ratio, 1);
     assert.equal(by(d, "card0.hpbar").color, "var(--c-hp)"); assert.equal(by(d, "card0.mpbar").color, "var(--c-mpbar)");
-    near(by(d, "card0.hpbar").rect.w, 120 / 3); near(by(d, "card0.hpbar").rect.h, 14 / 3);
+    assert.equal(by(d, "card0.hpbar").segs, 10, "the HP bar is segmented");
+    near(by(d, "card0.hpbar").rect.w, 168 / 3); near(by(d, "card0.hpbar").rect.h, 9 / 3);
     const noNumbers = composePauseHome({ parts: parts(), runs: runs().filter((r) => !(r.y >= 17 && r.y < 63 && r.right != null && r.y >= 37 && r.y <= 46)) });
     assert.equal(by(noNumbers, "card0.hpbar"), undefined, "no guess: the bar is hidden");
     assert.equal(by(noNumbers, "card0.hpnum"), undefined);
@@ -109,15 +137,17 @@ test("readCardRuns: one card's strings by row, ignoring the other cards and the 
     assert.deepEqual([c.name, c.lvLabel, c.lv, c.hpLabel, c.hp, c.mpLabel, c.mp], ["Renamon", "LV", "1", "HP", ["80", "80"], "MP", ["40", "40"]]);
 });
 
-test("home: money plate number is the game's BIT text, right-anchored; header splits the button token", () => {
+test("home: BIT pill = floating white capsule with gold number + sky BIT; header = keycap + Close Status + PAUSE caption", () => {
     const d = composePauseHome({ parts: parts(), runs: runs() });
     assert.equal(by(d, "money.amount").text, "500"); assert.equal(by(d, "money.amount").align, "right");
-    near(by(d, "money.amount").rect.x + by(d, "money.amount").rect.w, dx(380));
-    assert.equal(by(d, "money.unit").text, "BIT");
-    near(by(d, "money.plate").rect.y, 158); near(by(d, "money.plate").rect.x, dx(0)); near(by(d, "money.plate").rect.h, 64 / 3);
-    assert.equal(by(d, "header.text").text, "Button: Close Status");
+    near(by(d, "money.amount").rect.x + by(d, "money.amount").rect.w, dx(279.5));
+    assert.equal(by(d, "money.unit").text, "BIT"); assert.equal(by(d, "money.unit").color, "var(--c-live)");
+    assert.equal(by(d, "money.plate").shape, "pill");
+    near(by(d, "money.plate").rect.y, 472 / 3); near(by(d, "money.plate").rect.x, dx(24)); near(by(d, "money.plate").rect.h, 58 / 3);
+    assert.equal(by(d, "header.text").text, "Close Status", "the Button: prefix is the keycap's job");
+    assert.equal(by(d, "header.caption").text, "PAUSE");
     assert.match(by(d, "header.badge").svg, /^<svg/);
-    near(by(d, "header.plate").rect.x, 120); near(by(d, "header.plate").rect.y, 14); near(by(d, "header.plate").rect.h, 64 / 3);
+    near(by(d, "header.plate").rect.x, dx(620)); near(by(d, "header.plate").rect.y, 42 / 3); near(by(d, "header.plate").rect.h, 58 / 3);
     assert.equal(by(d, "header.plate").shape, "sl");
 });
 
@@ -129,32 +159,42 @@ test("home: a header with no known badge draws just the text", () => {
 });
 
 // ------------------------------------------------------------------------------------------------ geometry at three sizes, folds
-test("home: every plate lands on whole pixels at 640x480, 1280x720 and 1920x1080, bleeding to the stage edge", () => {
-    const d = composePauseHome({ parts: parts(), runs: runs() });
+test("home: every plate lands on whole pixels at 640x480, 1280x720 and 1920x1080; cards float rounded inside left edge, header bleeds right", () => {
     for (const [W, H, s] of [[640, 480, 2], [1280, 720, 3], [1920, 1080, 4.5]]) {
+        const stage = { x0: -(W - 320 * s) / 2 / s, x1: 320 + (W - 320 * s) / 2 / s, y0: 0, y1: 240 };
+        const d = composePauseHome({ parts: parts(), runs: runs(), stage });
         const pl = { s, sy: s, ox: (W - 320 * s) / 2, oy: (H - 240 * s) / 2 };
         const limit = { left: 0, top: 0, right: W, bottom: H };
-        for (const x of d.filter((q) => q.kind === "plate" || q.kind === "wall")) {
-            const r = snapRect(x.rect, pl, { x: 0, y: 0 }, limit);
+        for (const x of d.filter((q) => q.kind === "plate")) {
+            const r = snapRect(x.rect, pl, { x: 0, y: 0 }, limit, !x.nb);
             for (const k of ["left", "top", "right", "bottom"]) assert.ok(Number.isInteger(r[k]), `${x.key} ${k} at ${W}`);
-            if (x.key.endsWith(".plate") && /^(card|money|header)/.test(x.key) === false) assert.equal(r.right, W, `${x.key} bleeds right at ${W}`);
-            if (/^card\d\.plate$/.test(x.key) || x.key === "money.plate") assert.equal(r.left, 0, `${x.key} bleeds left at ${W}`);
-            if (x.key === "header.plate") assert.equal(r.right, W);
+            if (/^card\d\.plate$/.test(x.key) || x.key === "money.plate") assert.ok(r.left >= 0 && r.left < W * 0.1, `${x.key} floats cleanly inside left edge at ${W}`);
+            if (x.key === "header.plate") assert.equal(r.right, W, `header bleeds right at ${W}`);
+            if (/^row\d/.test(x.key)) assert.ok(r.right < W, `${x.key} stays a floating editorial ribbon inside the stage at ${W}`);
         }
     }
+});
+
+test("home: on a narrow stage (4:3) the whole composition shrinks to fit it", () => {
+    const wide = composePauseHome({ parts: parts(), runs: runs(), stage: { x0: dx(0), x1: dx(1280), y0: 0, y1: 240 } });
+    const narrow = composePauseHome({ parts: parts(), runs: runs(), stage: { x0: 0, x1: 320, y0: 0, y1: 240 } });
+    const k = by(narrow, "row3.plate").rect.w / by(wide, "row3.plate").rect.w;
+    assert.ok(k < 0.9 && k >= 0.5, `scale ${k}`);
+    for (const x of narrow.filter((q) => q.kind === "text")) assert.ok(x.rect.x >= -1e-6, `${x.key} starts inside the stage`);
+    assert.ok(by(narrow, "panel.type").rect.x + by(narrow, "panel.type").rect.w <= 320 + 1e-6);
 });
 
 test("home: a fold carries onto every part (the card's own matrix), text size included", () => {
     const rel = { a: 1, d: 0.5, e: 0, f: 17 * 0.5 };    // y squashed to half about y = 0
     const d = composePauseHome({ parts: parts(rel), runs: runs() });
     const plate = by(d, "card0.plate");
-    near(plate.rect.h, 21); near(plate.rect.y, 17 * 0.5 + 17 * 0.5);
+    near(plate.rect.h, 20); near(plate.rect.y, (44 / 3) * 0.5 + 17 * 0.5);
     assert.equal(plate.sy, 0.5);
     assert.equal(by(d, "card0.name").sy, 0.5);
 });
 
-test("home: no parts and no text give only the wash; a page without the panel shows no list", () => {
-    assert.deepEqual(composePauseHome({ parts: [], runs: [] }).map((x) => x.key), ["wash"]);
+test("home: no parts and no text give only the wash (and three dim slots); a page without the panel shows no list", () => {
+    assert.deepEqual(composePauseHome({ parts: [], runs: [] }).filter((x) => !x.key.startsWith("card")).map((x) => x.key), ["wash"]);
     const d = composePauseHome({ parts: parts().filter((p) => p.part !== "panel"), runs: runs() });
     assert.equal(d.some((x) => x.key.startsWith("row")), false);
     assert.equal(by(d, "wash").full, true);

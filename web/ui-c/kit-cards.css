@@ -1,0 +1,149 @@
+/* Concept B kit (KP-14 partner card, KP-15 sheet, KP-16 watermark word, KP-17 backdrop).
+   Every length is calc(N * var(--d)), var(...) or 0; every colour is a tokens.css token, flat, no hex. */
+
+#ui-c-root .uic-card,
+#ui-c-root .uic-sheet,
+#ui-c-root .uic-backdrop,
+#ui-c-root .uic-watermark { position: absolute; }
+
+/* ---------------------------------------------------------------- KP-14 partner card (C1 home / C2 picker) */
+#ui-c-root .uic-card { pointer-events: none; }
+#ui-c-root .uic-card-plate {
+    position: absolute; left: 0; top: 0;
+    width: calc(var(--uic-card-w, 500) * var(--d));
+    height: calc(120 * var(--d));
+    border-radius: calc(18 * var(--d));
+    border: calc(1.5 * var(--d)) solid var(--c-edge);
+    background: var(--c-body-grad);
+    box-shadow: 0 calc(8 * var(--d)) calc(18 * var(--d)) var(--c-shadow);
+}
+#ui-c-root .uic-card-on {
+    --c-body-text: var(--c-focus-ink);
+    --c-gold: var(--c-focus-ink);
+    --c-ink: var(--c-focus-ink);
+    --c-lv: var(--c-focus-ink);
+    --c-mp: var(--c-focus-ink);
+    --c-dim-label: var(--c-focus-ink);
+}
+#ui-c-root .uic-card-on .uic-card-plate {
+    border-color: var(--c-focus-edge);
+    background: var(--c-focus-body-grad);
+    box-shadow: 0 calc(5 * var(--d)) 0 var(--c-focus-ledge), 0 calc(10 * var(--d)) calc(20 * var(--d)) var(--c-focus-glow);
+}
+#ui-c-root .uic-card-empty .uic-card-plate { background: var(--c-empty-body); border-color: var(--c-empty-edge); box-shadow: none; }
+#ui-c-root .uic-card-locked .uic-card-plate { border-color: var(--c-live); box-shadow: 0 0 0 calc(2 * var(--d)) var(--c-live), 0 calc(8 * var(--d)) calc(18 * var(--d)) var(--c-shadow); }
+#ui-c-root .uic-card-dim { background: var(--c-empty-body); }
+#ui-c-root .uic-card-corners {
+    position: absolute; left: 0; top: 0;
+    width: calc(var(--uic-card-w, 500) * var(--d));
+    height: calc(120 * var(--d));
+    border-radius: calc(18 * var(--d));
+    box-shadow: inset 0 0 0 calc(2.5 * var(--d)) var(--c-focus);
+}
+#ui-c-root .uic-card-blade { background: var(--c-focus-body); }
+#ui-c-root .uic-card-ring {
+    position: absolute; left: calc(12 * var(--d)); top: calc(8 * var(--d));
+    width: calc(104 * var(--d)); height: calc(104 * var(--d));
+    border-radius: 50%;
+    border: calc(5 * var(--d)) solid var(--c-live);
+    background: var(--c-body);
+    box-shadow: inset 0 0 0 calc(3 * var(--d)) var(--c-body), inset 0 0 0 calc(6 * var(--d)) var(--c-live);
+}
+#ui-c-root .uic-card-on .uic-card-ring {
+    border-color: var(--c-focus-ink);
+    box-shadow: inset 0 0 0 calc(3 * var(--d)) var(--c-body), inset 0 0 0 calc(6 * var(--d)) var(--c-focus);
+}
+#ui-c-root .uic-card-portrait { position: absolute; }
+#ui-c-root .uic-card span { position: absolute; display: block; white-space: nowrap; font-family: var(--f-label); }
+#ui-c-root .uic-card-slot { left: calc(12 * var(--d)); top: calc(46 * var(--d)); width: calc(104 * var(--d)); height: calc(28 * var(--d)); font-size: calc(24 * var(--d)); font-weight: 800; line-height: calc(28 * var(--d)); text-align: center; color: var(--c-ink); }
+#ui-c-root .uic-card-on .uic-card-slot { color: var(--c-ink); }
+#ui-c-root .uic-card-name { left: calc(138 * var(--d)); top: calc(14 * var(--d)); width: calc(120 * var(--d)); height: calc(32 * var(--d)); font-size: calc(26 * var(--d)); font-weight: 800; font-style: italic; line-height: calc(32 * var(--d)); color: var(--c-ink); }
+#ui-c-root .uic-card-on .uic-card-name { color: var(--c-focus-ink); }
+#ui-c-root .uic-card-lv-word { left: calc(263 * var(--d)); top: calc(22 * var(--d)); width: calc(28 * var(--d)); height: calc(20 * var(--d)); font-size: calc(16 * var(--d)); font-weight: 700; font-style: italic; line-height: calc(20 * var(--d)); color: var(--c-lv); }
+#ui-c-root .uic-card-lv { left: calc(291 * var(--d)); top: calc(22 * var(--d)); width: calc(40 * var(--d)); height: calc(20 * var(--d)); font-size: calc(18 * var(--d)); font-weight: 800; line-height: calc(20 * var(--d)); color: var(--c-num-gold); }
+#ui-c-root .uic-card-on .uic-card-lv { color: var(--c-focus-ink); }
+#ui-c-root .uic-card-hp-word, #ui-c-root .uic-card-mp-word { left: calc(138 * var(--d)); width: calc(34 * var(--d)); height: calc(16 * var(--d)); font-size: calc(13 * var(--d)); font-weight: 700; font-style: italic; line-height: calc(16 * var(--d)); color: var(--c-dim-label); }
+#ui-c-root .uic-card-hp-word { top: calc(58 * var(--d)); }
+#ui-c-root .uic-card-mp-word { top: calc(84 * var(--d)); }
+#ui-c-root .uic-card-hp, #ui-c-root .uic-card-mp { left: calc(var(--uic-card-num, 350) * var(--d)); width: calc(96 * var(--d)); height: calc(22 * var(--d)); font-family: var(--f-num); font-weight: 700; font-size: calc(18 * var(--d)); line-height: calc(22 * var(--d)); text-align: right; }
+#ui-c-root .uic-card-hp { top: calc(54 * var(--d)); color: var(--c-body-text); }
+#ui-c-root .uic-card-mp { top: calc(80 * var(--d)); color: var(--c-mp); }
+#ui-c-root .uic-card-bar {
+    position: absolute; left: calc(172 * var(--d));
+    width: calc(var(--uic-card-bar, 170) * var(--d)); height: calc(8 * var(--d));
+    border-radius: calc(5 * var(--d));
+    background: linear-gradient(90deg, var(--uic-bar-colour, var(--c-hp)) calc(var(--uic-bar-ratio, 0) * 100%), var(--c-track) 0);
+}
+#ui-c-root .uic-card-hp-bar { top: calc(62 * var(--d)); }
+#ui-c-root .uic-card-mp-bar { top: calc(88 * var(--d)); --uic-bar-colour: var(--c-mpbar); }
+
+/* ---------------------------------------------------------------- KP-15 sheet (C4 status, See Digivolve, See Equipment) */
+#ui-c-root .uic-sheet { pointer-events: none; }
+#ui-c-root .uic-sheet-window {
+    position: absolute; inset: 0;
+    border-radius: calc(16 * var(--d));
+    border: calc(1.5 * var(--d)) solid var(--c-edge);
+    background: var(--c-body-grad);
+    box-shadow: 0 calc(8 * var(--d)) calc(20 * var(--d)) var(--c-shadow);
+}
+#ui-c-root .uic-sheet-tab {
+    position: absolute; left: 0; top: 0;
+    height: calc(46 * var(--d)); padding: 0 calc(22 * var(--d));
+    font-family: var(--f-label); font-weight: 800; font-style: italic;
+    font-size: calc(24 * var(--d)); line-height: calc(46 * var(--d));
+    color: var(--c-focus-ink); background: var(--c-focus-body-grad);
+    clip-path: polygon(0 0, 100% 0, calc(100% - calc(14 * var(--d))) 100%, 0 100%);
+}
+#ui-c-root .uic-sheet-stat, #ui-c-root .uic-sheet-resist {
+    position: absolute; left: calc(18 * var(--d));
+    top: calc((52 + var(--uic-row, 0) * 34) * var(--d));
+    height: calc(34 * var(--d)); width: calc(300 * var(--d));
+}
+#ui-c-root .uic-sheet-resist { left: calc(330 * var(--d)); width: calc(210 * var(--d)); }
+#ui-c-root .uic-sheet span { position: absolute; }
+#ui-c-root .uic-sheet-chip {
+    position: absolute; left: 0; top: calc(5 * var(--d));
+    font-family: var(--f-label); font-weight: 700; font-size: calc(15 * var(--d)); line-height: calc(24 * var(--d));
+    color: var(--c-ink);
+}
+#ui-c-root .uic-sheet-num {
+    position: absolute; right: calc(8 * var(--d)); top: 0;
+    width: calc(52 * var(--d)); height: calc(34 * var(--d));
+    font-family: var(--f-num); font-weight: 700; font-size: calc(22 * var(--d)); line-height: calc(34 * var(--d));
+    text-align: right; color: var(--c-num);
+}
+#ui-c-root .uic-sheet-cap { position: absolute; right: calc(62 * var(--d)); top: calc(9 * var(--d)); width: calc(16 * var(--d)); height: calc(16 * var(--d)); border-radius: 50%; background: var(--uic-cap, var(--c-chip)); }
+#ui-c-root .uic-sheet-panel-row { position: relative; display: block; padding: 0 calc(18 * var(--d)); font-family: var(--f-label); font-weight: 700; font-size: calc(16 * var(--d)); line-height: calc(34 * var(--d)); color: var(--c-ink); }
+#ui-c-root .uic-sheet-exp, #ui-c-root .uic-sheet-tp { position: absolute; left: calc(18 * var(--d)); height: calc(46 * var(--d)); width: calc(280 * var(--d)); border-radius: calc(23 * var(--d)); background: var(--c-body); box-shadow: 0 calc(4 * var(--d)) calc(12 * var(--d)) var(--c-shadow); }
+#ui-c-root .uic-sheet-exp { bottom: calc(58 * var(--d)); }
+#ui-c-root .uic-sheet-tp { bottom: calc(8 * var(--d)); }
+#ui-c-root .uic-sheet-exp span, #ui-c-root .uic-sheet-tp span { position: absolute; top: 0; height: calc(46 * var(--d)); font-family: var(--f-label); font-weight: 700; font-size: calc(16 * var(--d)); line-height: calc(46 * var(--d)); }
+#ui-c-root .uic-sheet-exp-word, #ui-c-root .uic-sheet-tp-word { left: calc(16 * var(--d)); color: var(--c-dim-label); }
+#ui-c-root .uic-sheet-exp-num, #ui-c-root .uic-sheet-tp-num { right: calc(16 * var(--d)); font-family: var(--f-num); color: var(--c-num-gold); }
+
+/* ---------------------------------------------------------------- KP-16 watermark word */
+#ui-c-root .uic-watermark {
+    font-family: var(--f-label); font-weight: 800; font-style: italic;
+    font-size: calc(var(--uic-word-size, 150) * var(--d));
+    line-height: calc(var(--uic-word-size, 150) * var(--d));
+    color: var(--c-type);
+    white-space: nowrap; pointer-events: none;
+}
+#ui-c-root .uic-watermark-vertical { writing-mode: vertical-rl; }
+
+/* ---------------------------------------------------------------- KP-17 backdrop (Concept B luminous cyberspace grid) */
+#ui-c-root .uic-backdrop { inset: 0; pointer-events: none; }
+#ui-c-root .uic-backdrop-stripes, #ui-c-root .uic-backdrop-wall, #ui-c-root .uic-backdrop-wash { position: absolute; inset: 0; }
+#ui-c-root .uic-backdrop-stripes {
+    background:
+        repeating-linear-gradient(0deg, transparent 0 calc(62 * var(--d)), var(--c-grid-line) calc(62 * var(--d)) calc(63 * var(--d))),
+        repeating-linear-gradient(90deg, transparent 0 calc(62 * var(--d)), var(--c-grid-line) calc(62 * var(--d)) calc(63 * var(--d))),
+        var(--c-backdrop);
+    transform: translateX(calc(var(--uic-scroll, 0) * var(--d)));
+}
+#ui-c-root .uic-backdrop-wall { background: var(--c-wall); }
+#ui-c-root .uic-backdrop-wash { background: var(--c-wash); }
+
+@media (prefers-reduced-motion: reduce) {
+    #ui-c-root .uic-backdrop-stripes { transform: none; }
+}

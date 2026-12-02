@@ -1,7 +1,8 @@
-// Look C battle: the arc lists, the MP preview, the enemy callout, the hit banner + damage number, the victory part (web/ui-c). Pure composers only.
+// Look C battle: the lists, the MP preview, the enemy plate, the turn spine, the top-left plate + damage number, the victory part (web/ui-c). Pure composers only.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { composeBattle, classifyPop, classifyCounter, foeLayout, foeState } from "../web/ui-c/battlehud.js";
+import { designUnit } from "../web/ui-c/base.js";
 import { composeReport } from "../web/ui-c/sheets.js";
 
 const stage = { x0: -53.3, x1: 373.3, y0: 0, y1: 240 };
@@ -11,6 +12,7 @@ const run = (text, x, y, o = {}) => ({ text, x, y, w: text.length * 5, kind: 1, 
 const list = () => ({ part: "listWin", x: 20, y: 40, w: 120, h: 90, layers: [{ x: 4, y: 6, w: 12, h: 12 }, { x: 4, y: 20, w: 12, h: 12 }, { x: 4, y: 34, w: 12, h: 12 }, { x: 4, y: 3, w: 100, h: 1 }] });
 const focus = (x, y) => ({ part: "focus", x, y, w: 12, h: 12 });
 const dockOf = (out) => out.find((d) => d.kind === "dock");
+const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
 
 test("tech rows ride the arc: cost + element chip per row, a row dearer than the MP is greyed, the ring previews the spend", () => {
     const techs = [{ name: "Fire A", element: "fire", cost: 20 }, { name: "Big B", element: "wind", cost: 90 }, { name: "Small C", element: "ice", cost: 5 }];
@@ -33,50 +35,68 @@ test("paging: the rows are the game's visible window, the cost follows techTop",
     assert.equal(dockOf(out).on, 1);
 });
 
-test("the enemy block: name + a thin HP bar at the TOP CENTRE (38 % of the stage), LV small, no number, no plate; N foes = N bars side by side", () => {
+test("the enemy plate (hud-EnemyTargetHUD): one part at the top centre with the flag, the name, the HP over its maximum, the LV, the bar ratio and its colour state; no window; N foes = N plates side by side", () => {
     const out = composeBattle({ parts: [data({ st: 2 }), { part: "hudPlate", side: "enemy", x: 92, y: 4, w: 224, h: 30 }, { part: "hpBar", side: "enemy", x: 100, y: 25, w: 60, h: 8, full: 120 }], runs: [run("Kunemon", 100, 8)], stage });
-    assert.ok(!out.some((d) => d.part === "hudPlate"), "no enemy plate");
-    const name = out.find((d) => d.key === "foe0.name"), bar = out.find((d) => d.key === "foe0.bar"), lv = out.find((d) => d.key === "foe0.lv");
-    assert.ok(name && bar && lv && bar.ratio === 1);
-    const W = stage.x1 - stage.x0;
-    assert.ok(Math.abs(bar.rect.w / W - 0.38) < 0.005, "bar about 38 % of the stage width");
-    assert.ok(Math.abs(bar.rect.x + bar.rect.w / 2 - (stage.x0 + W / 2)) < 0.5, "centred");
-    assert.ok(!out.some((d) => d.kind === "text" && /\//.test(d.text) && d.key.startsWith("foe")), "no HP number");
+    assert.ok(!out.some((d) => d.part === "hudPlate"), "no enemy plate window");
+    const foe = out.find((d) => d.key === "foe0");
+    assert.ok(foe && foe.kind === "foe");
+    assert.deepEqual([foe.text, foe.value, foe.label, foe.ratio, foe.state, foe.hot], ["Kunemon", "60/60", "LV 4", 1, "ok", false], "the game's own numbers, nothing invented");
+    const W = stage.x1 - stage.x0, n = designUnit(stage);
+    near(foe.dw, 480); near(foe.rect.w, 480 * n); near(foe.rect.x + foe.rect.w / 2, stage.x0 + W / 2, 0.5); near(foe.rect.y, stage.y0 + 20 * n);
     assert.ok(!out.some((d) => d.key && d.key.startsWith("co.")), "no top-right callout any more");
     const two = composeBattle({ parts: [data({ st: 2, foes: [{ name: "A", level: 1, hp: 10, maxHp: 10 }, { name: "B", level: 2, hp: 5, maxHp: 10 }] })], runs: [], stage });
-    const b0 = two.find((d) => d.key === "foe0.bar"), b1 = two.find((d) => d.key === "foe1.bar");
-    assert.ok(b0 && b1 && b0.rect.y === b1.rect.y && b1.rect.x > b0.rect.x + b0.rect.w, "two bars side by side");
-    assert.ok(Math.abs(b0.rect.w - b1.rect.w) < 1e-6 && b1.rect.x + b1.rect.w <= stage.x1);
+    const b0 = two.find((d) => d.key === "foe0"), b1 = two.find((d) => d.key === "foe1");
+    assert.ok(b0 && b1 && b0.rect.y === b1.rect.y && b1.rect.x > b0.rect.x + b0.rect.w, "two plates side by side");
+    near(b0.rect.w, b1.rect.w); assert.ok(b1.rect.x + b1.rect.w <= stage.x1); assert.equal(b1.ratio, 0.5);
+    const tall = foeLayout({ x0: 0, x1: 320, y0: -164, y1: 405 }, 1)[0];
+    near(tall.dw, 480); assert.ok(tall.x > 0 && tall.x + tall.w < 320, "on a tall stage the plate stays inside");
 });
 
 test("the enemy bar colour: green, yellow below 50 %, red below 25 %", () => {
-    const st = (hp) => composeBattle({ parts: [data({ st: 2, enemy: { name: "K", level: 1, hp, maxHp: 100 } })], runs: [], stage }).find((d) => d.key === "foe0.bar");
+    const st = (hp) => composeBattle({ parts: [data({ st: 2, enemy: { name: "K", level: 1, hp, maxHp: 100 } })], runs: [], stage }).find((d) => d.key === "foe0");
     assert.deepEqual([100, 50, 49, 25, 24, 1].map((hp) => st(hp).state), ["ok", "ok", "mid", "mid", "low", "low"]);
-    assert.notEqual(st(80).color, st(40).color); assert.notEqual(st(40).color, st(10).color);
     assert.equal(foeState(0.5), "ok"); assert.equal(foeState(0.2499), "low");
 });
 
-test("the turn arc: the one acting now is biggest, enemies carry the enemy side, three nodes", () => {
-    const nodes = (st, extra) => composeBattle({ parts: [data({ st, ...extra })], runs: [], stage }).filter((d) => d.kind === "node");
-    const p = nodes(2), e = nodes(6);
-    assert.equal(p.length, 3); assert.equal(p[0].turn, "now"); assert.equal(p[0].side, "player"); assert.equal(p[1].side, "enemy");
-    assert.ok(p[0].rect.w > p[1].rect.w && p[1].rect.w > p[2].rect.w, "now is the biggest");
-    assert.equal(e[0].side, "enemy"); assert.equal(e[0].letter, "K"); assert.equal(p[0].letter, "K");
-    assert.ok(p.every((n) => n.rect.x + n.rect.w <= stage.x1 && n.rect.x > stage.x0 + (stage.x1 - stage.x0) * 0.8), "top right");
+test("the turn spine: ONE part with the nodes top to bottom (later, next, now); the one acting now is last; enemies carry the enemy side", () => {
+    const spine = (st, extra) => composeBattle({ parts: [data({ st, ...extra })], runs: [], stage }).find((d) => d.kind === "spine");
+    const p = spine(2), e = spine(6);
+    assert.equal(p.nodes.length, 3); assert.deepEqual(p.nodes.map((n) => n.turn), ["later", "next", "now"]);
+    assert.deepEqual(p.nodes.map((n) => n.side), ["player", "enemy", "player"]); assert.deepEqual(e.nodes.map((n) => n.side), ["enemy", "player", "enemy"]);
+    assert.equal(e.nodes[2].letter, "K"); assert.equal(p.nodes[2].letter, "K"); assert.equal(p.label, "TURN");
+    assert.ok(p.rect.x + p.rect.w <= stage.x1 && p.rect.x > stage.x0 + (stage.x1 - stage.x0) * 0.8 && p.rect.y >= stage.y0, "top right");
+    near(p.rect.w, 56 * designUnit(stage)); near(p.rect.x + p.rect.w, stage.x1 - 28 * designUnit(stage));
 });
 
-test("the hit banner and the damage number: from the game's own line, at the one who took it", () => {
+test("the top-left plate (hud-TopLeft): the game's own line is the status plate, the opening Ambush! is the big banner; the damage number is the pop's, at the one who took it", () => {
     const pane = { part: "msgPane", x: 20, y: 190, w: 280, h: 30 };
     const enemyHit = composeBattle({ parts: [data({ st: 5 }), pane], runs: [run("Kunemon 12 damage!", 30, 197)], stage });
     const p1 = enemyHit.find((d) => d.kind === "pop");
     assert.equal(p1.n, 12); assert.equal(p1.side, "enemy");
-    assert.ok(enemyHit.some((d) => d.key === "hit.who") && !enemyHit.some((d) => d.key === "hit.title"), "the banner is small: who only, the number is the pop's");
-    assert.ok(composeBattle({ parts: [data({ st: 5 }), pane], runs: [run("Kotemon uses Hot Head! 12 damage!", 30, 197)], stage }).some((d) => d.key === "hit.title"), "a move has its title");
+    const tl = enemyHit.find((d) => d.kind === "tl");
+    assert.deepEqual([tl.mode, tl.text], ["status", "Kunemon 12 damage!"], "the line is shown as the game wrote it");
+    assert.ok(tl.rect.x >= stage.x0 && tl.rect.x + tl.rect.w <= enemyHit.find((d) => d.key === "foe0").rect.x, "left of the enemy plate");
+    const move = composeBattle({ parts: [data({ st: 5 }), pane], runs: [run("Kotemon uses Hot Head! 12 damage!", 30, 197)], stage }).find((d) => d.kind === "tl");
+    assert.equal(move.text, "Kotemon uses Hot Head! 12 damage!");
+    const amb = composeBattle({ parts: [data({ st: 1 }), pane], runs: [run("Ambush!", 30, 197)], stage }).find((d) => d.kind === "tl");
+    assert.deepEqual([amb.mode, amb.text], ["ambush", "Ambush!"]);
     const playerHit = composeBattle({ parts: [data({ st: 6 }), pane], runs: [run("Kotemon 7 damage!", 30, 197)], stage });
     assert.equal(playerHit.find((d) => d.kind === "pop").side, "player");
-    assert.equal(playerHit.find((d) => d.key === "foe0.name").color, "var(--c-hot-ink)", "the enemy acts: its name is hot");
+    assert.equal(playerHit.find((d) => d.key === "foe0").hot, true, "the enemy acts: its name is hot");
     const none = composeBattle({ parts: [data({ st: 5 }), pane], runs: [run("Kotemon Hot Head!", 30, 197)], stage });
     assert.ok(!none.some((d) => d.kind === "pop"), "an announcement has no number");
+    assert.equal(none.find((d) => d.kind === "tl").text, "Kotemon Hot Head!");
+    assert.ok(!composeBattle({ parts: [data({ st: 2 })], runs: [], stage }).some((d) => d.kind === "tl"), "no line = no plate");
+});
+
+test("the list's description is the top-left plate over the element's crystal (tech) or alone (items)", () => {
+    const techs = [{ name: "Fire A", element: "fire", cost: 20 }];
+    const pane = { part: "msgPane", x: 20, y: 190, w: 280, h: 30 };
+    const runs = [run("Fire A", 40, 47), run("Shoot small fire balls.", 30, 197)];
+    const out = composeBattle({ parts: [data({ techs, techTop: 0 }), list(), focus(25, 47), pane], runs, stage });
+    const tl = out.find((d) => d.kind === "tl");
+    assert.deepEqual([tl.mode, tl.el, tl.text], ["tech", "fire", "Shoot small fire balls."]);
+    assert.ok(tl.dw > 0);
 });
 
 test("the pop is typed only from what the game produced: crit, weak, resist, heal, evade, counter, status; one event id per blow", () => {

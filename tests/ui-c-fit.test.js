@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { composePauseHome } from "../web/ui-c/home.js";
-import { IDENTITY } from "../web/ui-c/geometry.js";
+import { IDENTITY, dx } from "../web/ui-c/geometry.js";
 
 const part = (name, x, y) => ({ part: name, x, y, rel: IDENTITY });
 const run = (text, x, y, right = null) => ({ text, kind: 2, clut: 0, x, y, right, glyphs: [] });
@@ -34,5 +34,5 @@ test("the MENU watermark is fitted and ends at the screen edge (the wall bleeds 
     const d = composePauseHome({ parts, runs });
     const t = d.find((x) => x.key === "panel.type");
     assert.equal(t.fit, true);
-    assert.ok(t.rect.x + t.rect.w <= 320 + 1e-6, `watermark right edge ${t.rect.x + t.rect.w} <= 320`);
+    assert.ok(t.rect.x + t.rect.w <= dx(1280) + 1e-6, `watermark right edge ${t.rect.x + t.rect.w} inside the stage`);
 });

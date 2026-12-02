@@ -1,87 +1,166 @@
-/* Colours and type from the C9 parts file. Sizes are set from JS in whole page pixels: --u (page px per native px), --e1 (edge),
+/* Concept B — Modern Bandai Editorial (Digimon World 3 HD Remaster): luminous ice-to-cobalt cyberspace, crisp floating white plates,
+   deep royal ultramarine ink, electric cyan accents, vivid emerald/cyan/orange bars, and ONE solid Digimon Safety Orange focus state with
+   pure white text and a sunflower-yellow cursor. Sizes are set from JS in whole page pixels: --u (page px per native px), --e1 (edge),
    --e2 (under-edge), --sh (drop shadow), --d (page px per design px, u / 3). */
 /* on :root too: the HTML screens outside the overlay (the Choose Visual Style panel, web/index.html) use the same colours */
 :root, #ui-c-root {
     --uic-ok: 1;              /* sentinel: index.js health() reads it back; empty = this file never applied */
-    --c-edge: #8a8aff;        /* family A edge */
-    --c-body: #000020;        /* family A body */
-    --c-under: #2c2c8a;       /* plate row under-edge */
-    --c-orange: #f89800;      /* active row, tabs */
-    --c-orange-ink: #1a0c00;  /* text on orange */
-    --c-ink: #f2f2ff;         /* label text */
-    --c-body-text: #e8e8f8;
-    --c-num: #ffb21e;
-    --c-mp: #8fd8ff;
-    --c-hot-ink: #ff8a60;
-    --c-dim-label: #9a9aff;
-    --c-track: #1a1a50;
-    --c-hp: #3ee08a;
-    --c-mpbar: #38b8f8;
-    --c-name-body: #14145a;
-    --c-wall: #0a0a3c;
-    --c-slot: #1c1c6e;
-    --c-type: #1c1c66;
-    --c-type-deep: #0c0c44;   /* the faint word inside a list window (C3) */
-    --c-shadow: #000008;
-    --c-wash: rgba(0, 0, 24, .45);
-    --c-stripe: #06144a;
-    --c-stripe-dark: #020c34;
-    --c-cyan: #38d0ff;
-    --c-locked: #0c5a8a;
-    --c-empty-edge: #14144a;  /* empty list slot (C3) */
-    --c-empty-body: #06062a;
-    --c-chip: #10104a;        /* stat / element chip body (C9 6) */
-    --c-el-fire: #f87038;     /* element chip colour caps (C9 6) */
-    --c-el-water: #3898f8;
-    --c-el-ice: #a8e8f8;
-    --c-el-wind: #78e078;
-    --c-el-thunder: #f8e048;
-    --c-el-machine: #b0b0b0;
-    --c-el-dark: #a060f0;
-    --c-bln-body: #e6f0fb;    /* C6 balloon body */
-    --c-bln-edge: #2a5a9a;    /* C6 balloon edge */
-    --c-bln-tab: #0c5a8a;     /* C6 balloon name tab */
-    --c-bln-ink: #0a2a6a;     /* C6 balloon text */
-    --c-bln-name: #e8fbff;    /* C6 balloon name */
-    --c-bln-more: #e07000;    /* C6 balloon more arrow */
-    --c-pc-navy: #0a0a6a;     /* C6b place card bars */
-    --c-pc-blue: #3e3ec8;
-    --c-pc-cyan: #38e0ff;
-    --c-c-edge: #2aa8ff;      /* C7 family C: name entry window edge */
-    --c-c-body: #000818;
-    --c-key-edge: #1c6ab0;    /* C7 key */
-    --c-key-body: #001030;
-    --c-key-ink: #7fd0ff;
-    --c-key-empty-edge: #0a2a4a;
-    --c-key-empty-body: #000a1e;
-    --c-slot-on: #3a2200;     /* C7 focused name slot */
-    --c-slot-ink: #ffd080;
-    --c-c-stripe: #04204a;    /* C7 backdrop stripes */
-    --c-c-stripe-dark: #02122e;
-    --c-c-word: #0a2a66;      /* C7 big faint word */
-    --c-c-title: #46e08a;     /* C7 title green */
-    --c-hud-body: #080840;    /* C8 battle HUD: plate / window body (edge = --c-cyan) */
-    --c-hud-slab: #000028;    /* C8 name slab, key box body */
-    --c-hud-track: #001a3a;   /* C8 HP bar track */
-    --c-hud-well: #000008;    /* C8 DV gauge well */
-    --c-pip-off: #1a6a9a;     /* C8 party marker of a member who is not on the field */
-    --c-pip-hurt: #f8d038;    /* party marker states (the game's cel & 3): hurt, down, afflicted */
-    --c-pip-down: #e04040;
-    --c-pip-sick: #b070f0;
-    --c-gold: #ffd56a;        /* ring: a full DV arc */
-    --c-hot: #ff3d6e;
-    --c-ring-trk: rgba(8, 26, 80, .78);
-    --c-ring-tk: rgba(150, 220, 255, .55);
-    --c-ring-tk2: rgba(150, 220, 255, .28);
-    --c-ring-dvt: rgba(150, 220, 255, .22);
-    --c-hp-a: #1fb86a;
-    --c-hp-b: #7affc0;
-    --c-foe-mid-a: #c88a10;   /* enemy HP bar: yellow below 50 % */
-    --c-foe-mid-b: #ffe36a;
-    --c-foe-low-a: #b81838;   /* red below 25 % */
-    --c-foe-low-b: #ff6a7e;
-    --c-mp-a: #1a78d8;
-    --c-mp-b: #7adcff;
-    --f-label: "Russo One", sans-serif;
-    --f-text: "Chakra Petch", sans-serif;
+
+    /* stage & luminous cyberspace backdrop */
+    --c-bg: #d8ecff;                  /* page and stage base */
+    --c-backdrop-high: #eef6ff;       /* top-left luminous ice-white */
+    --c-backdrop-mid: #a8d4ff;        /* mid Digimon sky blue */
+    --c-backdrop-deep: #1d56d8;       /* bottom-right vibrant royal cobalt */
+    --c-backdrop: linear-gradient(135deg, var(--c-backdrop-high) 0%, var(--c-backdrop-mid) 48%, var(--c-backdrop-deep) 100%);
+    --c-wall: var(--c-backdrop);      /* cyberspace wall */
+    --c-wash: linear-gradient(90deg, rgba(13, 43, 122, .02) 0%, rgba(13, 43, 122, .06) 46%, rgba(196, 228, 255, .74) 76%, rgba(130, 194, 255, .88) 100%);
+    --c-grid-line: rgba(13, 43, 122, .075);
+    --c-cube-hi: rgba(255, 255, 255, .42);
+    --c-cube-lo: rgba(0, 200, 255, .18);
+
+    /* plate: floating white editorial surfaces with subtle ultramarine hairline rim & cool-blue elevation */
+    --c-body: #ffffff;
+    --c-body-grad: linear-gradient(180deg, #ffffff 0%, #f5f9ff 100%);
+    --c-edge: rgba(13, 43, 122, .22);
+    --c-edge-grad: linear-gradient(180deg, rgba(13, 43, 122, .24) 0%, rgba(13, 43, 122, .14) 100%);
+    --c-bevel: rgba(0, 200, 255, .36);
+    --c-ledge: rgba(13, 43, 122, .16);
+    --c-shadow: rgba(13, 43, 122, .22);
+    --c-shadow-soft: 0 8px 20px rgba(13, 43, 122, .2);
+    --c-line: rgba(13, 43, 122, .12);
+    --c-slot: #f6faff;
+    --c-type: rgba(29, 86, 216, .11);       /* giant editorial watermark over ice-white/sky */
+    --c-type-deep: rgba(255, 255, 255, .40); /* giant editorial watermark over cobalt */
+
+    /* focus: ONE unmistakable state everywhere — solid Digimon Safety Orange + pure white ink + yellow cursor */
+    --c-focus: #ff6a00;
+    --c-focus-body: #ff6a00;
+    --c-focus-body-grad: linear-gradient(90deg, #ff6a00 0%, #ff8214 100%);
+    --c-focus-edge: #e85500;
+    --c-focus-edge-grad: linear-gradient(180deg, #ff942e 0%, #e85200 100%);
+    --c-focus-ink: #ffffff;
+    --c-focus-hint: #ffffff;
+    --c-focus-ledge: #c94600;
+    --c-focus-glow: rgba(255, 106, 0, .34);
+    --c-gold: #ff6a00;                       /* accent numbers on white plates (rebound to --c-focus-ink on focused plates) */
+
+    /* cursor tokens (Concept B sunflower-yellow triangle cursor + subtle cobalt shadow) */
+    --c-orb-hi: #ffe000;
+    --c-orb-deep: #ff9900;
+    --c-orb-shadow: rgba(13, 43, 122, .26);
+    --c-orb-glow: rgba(255, 224, 0, .32);
+    --c-bracket-under: rgba(13, 43, 122, .22);
+
+    /* text: deep royal ultramarine headings & near-black navy numbers/body */
+    --c-ink: #0d2b7a;
+    --c-body-text: #0b1838;
+    --c-num: #0b1838;
+    --c-num-gold: #ff6a00;
+    --c-mp: #0077cc;
+    --c-dim-label: #526e9e;
+    --c-lv: #0d2b7a;
+    --c-caption: #0095d9;
+    --c-live: #00c8ff;
+    --c-hot: #ff3b6b;
+    --c-hot-ink: #ff3b6b;
+    --c-enemy: #ff3b6b;
+    --c-locked: #8aa2c8;
+
+    /* bars, rings, gauges */
+    --c-track: #142e73;
+    --c-track-inset: inset 0 1px 2px rgba(11, 24, 56, .35);
+    --c-hp: #10d878;
+    --c-hp-grad: linear-gradient(90deg, #0cc46b 0%, #10d878 60%, #44f29c 100%);
+    --c-hp-glow: 0 0 8px rgba(16, 216, 120, .38);
+    --c-hp-a: #10d878;
+    --c-hp-b: #44f29c;
+    --c-mpbar: #00c8ff;
+    --c-mpbar-grad: linear-gradient(90deg, #00a8f0 0%, #00c8ff 60%, #6ce3ff 100%);
+    --c-mp-a: #00c8ff;
+    --c-mp-b: #6ce3ff;
+    --c-stat: #0d2b7a;
+    --c-stat-grad: linear-gradient(90deg, #0d2b7a 0%, #1d56d8 70%, #00c8ff 100%);
+    --c-dv: #ff7b00;
+    --c-dv-grad: linear-gradient(90deg, #ff5500 0%, #ff8c00 55%, #ffd000 100%);
+    --c-ghost: rgba(255, 208, 0, .88);
+    --c-foe-mid-a: #ff8c00;
+    --c-foe-mid-b: #ffd000;
+    --c-foe-low-a: #ff3b6b;
+    --c-foe-low-b: #ff7597;
+    --c-ring-trk: rgba(13, 43, 122, .16);
+    --c-ring-tk: rgba(0, 200, 255, .75);
+    --c-ring-tk2: rgba(13, 43, 122, .22);
+    --c-ring-dvt: rgba(255, 106, 0, .24);
+
+    /* list slots and tactile white keycaps */
+    --c-empty-edge: rgba(13, 43, 122, .12);
+    --c-empty-body: rgba(255, 255, 255, .42);
+    --c-key-body: #ffffff;
+    --c-key-edge: rgba(13, 43, 122, .20);
+    --c-key-ink: #0d2b7a;
+    --c-key-ledge: rgba(13, 43, 122, .18);
+    --c-key-empty-edge: var(--c-empty-edge);
+    --c-key-empty-body: var(--c-empty-body);
+
+    /* element crests: crisp Bandai circular/pill element colors */
+    --c-chip: #edf5ff;
+    --c-el-fire: #ff5722;
+    --c-el-water: #1e88e5;
+    --c-el-ice: #00bcd4;
+    --c-el-wind: #18b86b;
+    --c-el-thunder: #f5b400;
+    --c-el-machine: #64748b;
+    --c-el-dark: #7c3aed;
+
+    /* gradient stops (frame.css) */
+    --c-body-hi: #ffffff;
+    --c-body-lo: #f3f8ff;
+    --c-edge-hi: rgba(13, 43, 122, .24);
+    --c-edge-lo: rgba(13, 43, 122, .14);
+    --c-focus-body-hi: #ff6a00;
+    --c-focus-body-lo: #ff8514;
+    --c-focus-edge-hi: #ff942e;
+    --c-focus-edge-lo: #e85200;
+    --c-focus-bevel: rgba(255, 255, 255, .45);
+    --c-live-lo: rgba(0, 200, 255, .45);
+    --c-hud-body-hi: #ffffff;
+
+    /* screen family semantic aliases */
+    --c-orange: var(--c-focus);
+    --c-orange-ink: var(--c-focus-ink);
+    --c-under: var(--c-line);
+    --c-cyan: var(--c-live);
+    --c-stripe: var(--c-backdrop-high);
+    --c-stripe-dark: var(--c-backdrop-mid);
+    --c-slot-on: var(--c-focus-body);
+    --c-slot-ink: var(--c-focus-ink);
+    --c-name-body: #0d2b7a;
+    --c-hud-body: var(--c-body);
+    --c-hud-slab: #0d2b7a;
+    --c-hud-track: var(--c-track);
+    --c-hud-well: #eef6ff;
+    --c-pip-off: rgba(13, 43, 122, .24);
+    --c-pip-hurt: #ff8c00;
+    --c-pip-down: var(--c-enemy);
+    --c-pip-sick: #8b5cf6;
+    --c-bln-body: #ffffff;
+    --c-bln-edge: #00c8ff;
+    --c-bln-tab: #0d2b7a;
+    --c-bln-ink: #0b1838;
+    --c-bln-name: #ffffff;
+    --c-bln-more: #ff6a00;
+    --c-pc-navy: rgba(255, 255, 255, .94);
+    --c-pc-blue: #1d56d8;
+    --c-pc-cyan: #00c8ff;
+    --c-c-edge: var(--c-live);
+    --c-c-body: var(--c-body);
+    --c-c-stripe: var(--c-stripe);
+    --c-c-stripe-dark: var(--c-stripe-dark);
+    --c-c-word: var(--c-type);
+    --c-c-title: var(--c-ink);
+
+    /* Concept B editorial typography: crisp Bandai condensed display + IBM Plex Sans body + tabular numerals */
+    --f-label: "Barlow Semi Condensed", "Oxanium", "Segoe UI", sans-serif;
+    --f-text: "IBM Plex Sans", "Plus Jakarta Sans", "Segoe UI", sans-serif;
+    --f-num: "Barlow Semi Condensed", "IBM Plex Sans", sans-serif;
 }

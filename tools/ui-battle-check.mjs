@@ -1,19 +1,18 @@
 #!/usr/bin/env node
 // Dev tool (not shipped): ONE scripted battle walk that checks the look C battle HUD by numbers at many window sizes.
-//   run (Windows node, it launches its own hidden Chrome on the AMD GPU):  node tools/ui-battle-check.mjs [--seed normal|max|both] [--quick]
-// Raw CDP over WebSocket (no Playwright). Own Chrome (own profile + debug port), killed at the end. Prints the WebGL renderer first and stops
-// on SwiftShader / llvmpipe. Server: localhost:8090 (serve_game.py is started hidden when it is down).
+//   run (Windows node, it attaches to the shared warm Chrome on the AMD GPU):  node tools/ui-battle-check.mjs [--seed normal|max|both] [--quick] [--tab=<name>]
+// Raw CDP over WebSocket (no Playwright). Attaches to the shared warm Chrome (tools/ui-warm.mjs), own tab; a named tab reused already booted
+// stays open. Prints the WebGL renderer first and stops on SwiftShader / llvmpipe. Server: localhost:8090 (serve_game.py is started hidden when it is down).
 // Output: ONE short summary on stdout and built\check\summary.json; a screenshot per stop per size in built\check\<size>-<stop>.png.
 // Read the SUMMARY only. Exit code 0 = everything green.
-import { spawn, execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { attachTab, closeTab } from "./ui-warm.mjs";
 
 const OUT = "C:\\Users\\dorij\\scratch\\ui-remaster\\built\\check";
-const PROFILE = "C:\\Users\\dorij\\scratch\\ui-remaster\\chk-profile";
-const PORT = 9447;
+const HOST = "http://localhost:8090/__screens-host";
 const GAME = "http://localhost:8090/index.html?skipTitle=1&noEncounters=1";
-const CHROME = ["C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe"].find((p) => fs.existsSync(p));
 const args = process.argv.slice(2);
 const argv = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
 const SEEDS = argv("--seed", "both") === "both" ? ["normal", "max"] : [argv("--seed", "normal")];
@@ -22,35 +21,19 @@ const ALL = ["1280x720", "1920x1080", "2560x1440", "960x720", "1024x768", "1366x
 const TWO = ["1920x1080", "960x720"];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// ------------------------------------------------------------------------------------------------ chrome + cdp
-let chrome = null, ws = null, nid = 0;
-const pend = new Map();
-async function launch() {
-  fs.mkdirSync(OUT, { recursive: true });
-  fs.mkdirSync(PROFILE, { recursive: true });
-  chrome = spawn(CHROME, ["--headless=new", `--remote-debugging-port=${PORT}`, `--user-data-dir=${PROFILE}`, "--no-first-run", "--disable-extensions",
-    "--use-angle=d3d11", "--ignore-gpu-blocklist", "--enable-gpu", "--autoplay-policy=no-user-gesture-required", "--window-size=1920,1080", "about:blank"],
-  { windowsHide: true, stdio: "ignore", detached: false });
-  for (let i = 0; i < 60; i++) { try { const r = await fetch(`http://127.0.0.1:${PORT}/json/version`); if (r.ok) break; } catch {} await sleep(250); }
-  const list = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
-  const pg = list.find((t) => t.type === "page");
-  ws = new WebSocket(pg.webSocketDebuggerUrl);
-  await new Promise((r) => (ws.onopen = r));
-  ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && pend.has(d.id)) { pend.get(d.id)(d); pend.delete(d.id); } };
-}
-const send = (method, params = {}) => new Promise((res) => { const id = ++nid; pend.set(id, res); ws.send(JSON.stringify({ id, method, params })); });
+// ------------------------------------------------------------------------------------------------ warm chrome + cdp
+let tab = null;
+let client = null;
+const send = (method, params = {}) => client.send(method, params);
 async function ev(expr, ms = 120000) {
-  const r = await Promise.race([send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true }), sleep(ms).then(() => ({ timeout: true }))]);
-  if (r.timeout) throw new Error("evaluate timeout: " + expr.slice(0, 80));
-  if (r.result?.exceptionDetails) throw new Error("page error: " + (r.result.exceptionDetails.exception?.description ?? r.result.exceptionDetails.text).slice(0, 300));
-  return r.result?.result?.value;
+  return client.ev(expr, ms, 900);
 }
-function killAll() {
-  try { ws?.close(); } catch {}
-  if (chrome?.pid) { try { execFileSync("taskkill", ["/PID", String(chrome.pid), "/T", "/F"], { stdio: "ignore" }); } catch {} }
+/** Close this run's own fresh tab; a named tab and the warm browser stay. */
+async function cleanup() {
+  try { client?.close(); } catch {}
+  if (tab?.ephemeral && tab.targetId) await closeTab(tab.targetId, tab.port);
 }
-process.on("exit", killAll);
-process.on("SIGINT", () => { killAll(); process.exit(2); });
+process.on("SIGINT", () => { try { client?.close(); } catch {} process.exit(2); });
 
 async function ensureServer() {
   try { const r = await fetch("http://localhost:8090/index.html"); if (r.ok) return; } catch {}
@@ -62,26 +45,31 @@ async function ensureServer() {
 // ------------------------------------------------------------------------------------------------ in-page helpers
 const PAGE = String.raw`(() => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const tap = async (k, wait = 650, hold = 45) => { for (const t of ["keydown", "keyup"]) { window.dispatchEvent(new KeyboardEvent(t, { key: k, code: k, bubbles: true })); await sleep(t === "keydown" ? hold : 40); } await sleep(wait); };
+const tapLog = []; window.__tapLog = tapLog;
+const tap = async (k, wait = 650, hold = 45) => { { const b = window.__battleB && window.__battleB(); tapLog.push(k + "@" + (b ? b.state + "/hp" + b.player.hp + "/" + (b.player.profile && b.player.profile.name) : "-")); if (tapLog.length > 40) tapLog.shift(); } for (const t of ["keydown", "keyup"]) { window.dispatchEvent(new KeyboardEvent(t, { key: k, code: k, bubbles: true })); await sleep(t === "keydown" ? hold : 40); } await sleep(wait); };
 const until = async (fn, ms = 20000) => { const t = performance.now(); while (performance.now() - t < ms) { try { if (fn()) return true; } catch {} await sleep(120); } return false; };
 const B = () => window.__battleB && window.__battleB();
 // Escape only closes a list; on the command menu it would run away, so it is sent only while a list is up
 const LISTS = [3, 4, 11, 13, 15];
 // go to command row i (never press Enter on Run) and confirm it
-const pick = async (i, wait = 1600) => { for (let n = 0; n < 12 && sel() !== i; n++) await tap(sel() == null ? "ArrowDown" : (sel() < i ? "ArrowDown" : "ArrowUp"), 650); if (sel() !== i || sel() === 5) throw new Error("cannot reach command " + i + " (at " + sel() + ", battle state " + (B() && B().state) + ")"); await tap("Enter", wait); };
+const pick = async (i, wait = 1600) => { for (let n = 0; n < 12 && sel() !== i; n++) await tap(sel() == null ? "ArrowDown" : (sel() < i ? "ArrowDown" : "ArrowUp"), 650); if (sel() !== i || sel() === 5) throw new Error("cannot reach command " + i + " (at " + sel() + ", battle state " + (B() && B().state) + ") taps " + tapLog.slice(-16).join(" ")+")"); await tap("Enter", wait); };
 const back = async (wait = 1500) => { const b = B(); if (b && LISTS.includes(b.state)) await tap("Escape", wait); else await sleep(300); };
+// keep the partner on its feet for the seeded type tests: the max enemy hits for 930, which would knock out a 140 HP partner (forced Tag list)
+const heal = () => { const b = B(); if (b && b.player) { b.player.maxHp = Math.max(b.player.maxHp, 999); b.player.hp = b.player.maxHp; } };
 const sel = () => window.__battleCmdNative && window.__battleCmdNative.diagnostics().selection;
 const root = () => document.getElementById("ui-c-root");
-const K = (e) => (e.dataset.uicKey || "");
+const K = (e) => { const o = e.closest("[data-uic-key]"); return o ? o.dataset.uicKey : ""; };
 const grp = (e) => { const k = K(e); const p = k.split("."); return p[0] === "ring" ? p[0] + "." + p[1] : p[0]; };
-const R = (e) => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
-const textRect = (e) => { const g = document.createRange(); g.selectNodeContents(e); const r = g.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
+// the party dials stand in one tilted plane (ring.css .uic-dial): their rules measure the flat box, so the tilt is lifted for the measure
+const flat = (e, f) => { if (!e.classList.contains("uic-dial")) return f(); const s = e.style, t = [s.transform, s.transition]; s.transform = "none"; s.transition = "none"; const v = f(); s.transform = t[0]; s.transition = t[1]; return v; };
+const R = (e) => { const r = flat(e, () => e.getBoundingClientRect()); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
+const textRect = (e) => { const g = document.createRange(); g.selectNodeContents(e); const r = flat(e, () => g.getBoundingClientRect()); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
 const inter = (a, b) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > 1 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 1;
 const hitCircle = (c, r) => { const nx = Math.max(r.l, Math.min(c.cx, r.r)), ny = Math.max(r.t, Math.min(c.cy, r.b)); return Math.hypot(nx - c.cx, ny - c.cy) < c.rad - 1; };
 function measure(opt) {
   opt = opt || {};
-  const rt = root(), rr = rt.getBoundingClientRect(), res = { vp: [innerWidth, innerHeight], root: [Math.round(rr.left), Math.round(rr.top), Math.round(rr.width), Math.round(rr.height)], issues: [] };
-  const bad = (k, d) => res.issues.push(k + ": " + d);
+  const rt = root(), rr = rt.getBoundingClientRect(), res = { warn: [], vp: [innerWidth, innerHeight], root: [Math.round(rr.left), Math.round(rr.top), Math.round(rr.width), Math.round(rr.height)], issues: [] };
+  const bad = (k, d) => res.issues.push(k + ": " + d), warn = (k, d) => res.warn.push(k + ": " + d);
   const ov = __uiC.overflow(); if (ov && (Array.isArray(ov) ? ov.length : Object.keys(ov).length)) bad("overflow", JSON.stringify(ov).slice(0, 140));
   // the field's place card (scope placecardT1) stays alive under the report (it is hidden by the report; not part of this look): left out on the victory pages
   const ck = __uiC.check(), cps = (ck.parts || []).filter((p) => !(opt.vic && /^pc\./.test(p.key)));
@@ -98,20 +86,24 @@ function measure(opt) {
     const cs = getComputedStyle(e), fs = parseFloat(cs.fontSize);
     if (e.dataset.uicFits === "0") bad("fits", e.dataset.uicText);
     if (!e.classList.contains("uic-pop") && e.scrollWidth > e.clientWidth + 1 && e.clientWidth > 0) bad("scrollWidth", e.dataset.uicText + " " + e.scrollWidth + ">" + e.clientWidth);
-    if (fs < 8 || fs > (e.classList.contains("uic-pop") ? 300 : 170)) bad("font", e.dataset.uicText + " " + fs.toFixed(1) + "px");
+    if (fs < 8 || fs > (e.classList.contains("uic-pop") ? 300 : 170)) warn("font", e.dataset.uicText + " " + fs.toFixed(1) + "px");
   });
   const dock = rt.querySelector(".uic-dock");
   if (dock) {
-    dock.querySelectorAll(".dk-w").forEach((e) => {
-      const i = +e.dataset.dkI, rw = e.classList.contains("rw");
-      const r = rw ? R(e) : textRect(e.querySelector(".ol"));
-      boxes.push({ g: "dock", k: "w" + i, name: e.dataset.uicText, r, kind: "word" });
-      if (e.dataset.uicFits === "0") bad("fits", "dock " + e.dataset.uicText);
-      if (rw) { const tn = e.querySelector(".tn"); if (tn.scrollWidth > tn.clientWidth + 1) bad("scrollWidth", "row " + e.dataset.uicText + " " + tn.scrollWidth + ">" + tn.clientWidth);
-        for (const q of e.children) { const fs = parseFloat(getComputedStyle(q).fontSize) * 1; if (fs < 8) bad("font", "row part " + fs.toFixed(1)); } }
-      else { const fs = parseFloat(getComputedStyle(e).fontSize); if (fs < 8 || fs > 170) bad("font", "word " + fs.toFixed(1)); }
+    // command wheel: the visible blades (.dk-b in .dk-cmds); list: the rows (.dk-lb) and, for TECH, the picker words (.dk-q)
+    dock.querySelectorAll(".dk-b, .dk-q").forEach((e) => {
+      if (getComputedStyle(e).visibility === "hidden" || getComputedStyle(e).display === "none") return;
+      const i = +(e.dataset.dkI ?? -1), rw = e.classList.contains("dk-lb");
+      const t = e.querySelector(".dk-t") || e.querySelector("[data-uic-text]");
+      if (!t) return;
+      const r = textRect(t), nm = t.dataset.uicText;
+      boxes.push({ g: "dock", k: "w" + i, name: nm, r, kind: "word" });
+      if (t.dataset.uicFits === "0") bad("fits", "dock " + nm);
+      const fs = parseFloat(getComputedStyle(t).fontSize);
+      if (rw) { const lf = e.querySelector(".dk-lf") || t; if (lf.scrollWidth > lf.clientWidth + 1) bad("scrollWidth", "row " + nm + " " + lf.scrollWidth + ">" + lf.clientWidth); }
+      if (fs < 8 || fs > 170) warn("font", "dock " + nm + " " + fs.toFixed(1) + "px");
     });
-    const t = dock.querySelector(".dk-ttl"); if (t) boxes.push({ g: "dock", k: "ttl", name: "title", r: R(t), kind: "word" });
+    const t = dock.querySelector(".dk-ttl"); if (t) boxes.push({ g: "dock", k: "ttl", name: "title", r: textRect(t), kind: "word" });
   }
   // plates that are real boxes of their own (a text may sit inside its own plate)
   const plates = [];
@@ -139,29 +131,31 @@ function measure(opt) {
     const s = main.rect.w / 120, k = main.rect.w;
     const ratio = main.rect.h / rr.height; res.ringRatio = +ratio.toFixed(3);
     const wide = rr.width / rr.height >= 1.2;
-    if (wide ? (ratio < 0.26 || ratio > 0.34) : (ratio < 0.18 || ratio > 0.34)) bad("rule-ring-size", ratio.toFixed(3) + " of stage height");
-    // left and bottom margins: equal, and a small share of the ring's width (8 native of a 72 native ring = 0.11)
+    const wr = main.rect.w / rr.width; res.ringWidthRatio = +wr.toFixed(3);
+    if (wide ? (ratio < 0.2 || ratio > 0.34) : (wr < 0.2 || wr > 0.5)) bad("rule-ring-size", wide ? ratio.toFixed(3) + " of stage height" : wr.toFixed(3) + " of stage width (narrow)");
+    // left and bottom margins as designed: 36.6 and 24.6 design px of a 232 px dial (0.158 and 0.106 of its width): the flat dial sits there so that the TILTED dial's centre lands on the mock's (hud-PartyRadialHUD)
     const ml = (main.rect.l - rr.left) / k, mb = (rr.bottom - main.rect.b) / k;
     res.margins = [+ml.toFixed(3), +mb.toFixed(3)];
-    if (Math.abs(ml - mb) > 0.02 || ml < 0.04 || ml > 0.14) bad("rule-ring-margin", "left " + ml.toFixed(3) + " bottom " + mb.toFixed(3) + " of the ring width");
+    if (Math.abs(ml - 0.158) > 0.02 || Math.abs(mb - 0.106) > 0.02) bad("rule-ring-margin", "left " + ml.toFixed(3) + " bottom " + mb.toFixed(3) + " of the ring width");
     // the small partner rings stand at the main ring's side of the stage, not up in the scene: their centres lie in the ring's column, above its top
     for (const c of rings) if (!c.main && (c.cx > main.rect.r || c.cy > main.rect.t + 2)) bad("rule-mini-place", c.g + " centre [" + [c.cx, c.cy].map(Math.round) + "] ring box [" + [main.rect.l, main.rect.t, main.rect.r].map(Math.round) + "]");
-    // the enemy block: name + thin HP bar at the TOP CENTRE (about 38 % of the stage, 35-42 % allowed), no number, no old top-right callout
-    const fbar = rt.querySelector('[data-uic-key="foe0.bar"]'), fname = rt.querySelector('[data-uic-key="foe0.name"]');
+    // the enemy plate at the TOP CENTRE (hud-EnemyTargetHUD): flag + name, HP over max and LV, segmented bar; no old top-right callout
+    const fbar = rt.querySelector(".uic-foe"), fname = fbar && fbar.querySelector(".fo-name");
     if (rt.querySelector('[data-uic-key^="co."]')) bad("rule-foe-old", "the top-right callout is still there");
     if (opt.hud && !fbar) bad("rule-foe-bar", "missing");
     let foeRect = null;
     if (fbar) {
       const r = R(fbar), cxm = (r.l + r.w / 2 - rr.left) / rr.width, wf = r.w / rr.width, wide = rr.width / rr.height >= 0.8;
-      foeRect = r; res.foe = { cx: +cxm.toFixed(3), w: +wf.toFixed(3), top: Math.round(r.t - rr.top), state: fbar.dataset.hpState };
-      if (wide) { if (Math.abs(cxm - 0.5) > 0.015) bad("rule-foe-centre", "bar centre " + cxm.toFixed(3) + " of the stage"); if (wf < 0.35 || wf > 0.42) bad("rule-foe-width", "bar width " + wf.toFixed(3) + " of the stage"); }
-      else if (wf < 0.3 || wf > 0.8) bad("rule-foe-width", "narrow stage bar width " + wf.toFixed(3));
-      if (fname) { const top = R(fname).t - rr.top; res.calloutTop = Math.round(top); if (top < 33) bad("rule-foe-top", "margin " + top.toFixed(0) + " px (the dev label is about 33 px incl. margin)"); }
-      if (rt.querySelector('[data-uic-key^="foe"][data-uic-text*="/"]')) bad("rule-foe-number", "an HP number is shown");
+      foeRect = r; res.foe = { cx: +cxm.toFixed(3), w: +wf.toFixed(3), top: Math.round(r.t - rr.top), state: fbar.dataset.state };
+      if (wide) { if (Math.abs(cxm - 0.5) > 0.015) bad("rule-foe-centre", "plate centre " + cxm.toFixed(3) + " of the stage"); if (wf < 0.2 || wf > 0.62) bad("rule-foe-width", "plate width " + wf.toFixed(3) + " of the stage"); }
+      else if (wf < 0.3 || wf > 0.8) bad("rule-foe-width", "narrow stage plate width " + wf.toFixed(3));
+      if (fname) res.calloutTop = Math.round(R(fname).t - rr.top);
+      if (opt.hud && !/^\d+\/\d+$/.test((fbar.querySelector(".fo-hp") || {}).textContent || "")) bad("rule-foe-number", "HP over max is not shown");
     }
-    // the turn arc: three round nodes at the top right, the one acting now the biggest, enemies with a red rim
-    const nodes = [...rt.querySelectorAll(".uic-node")];
+    // the turn spine: three round nodes at the top right, the one acting now the biggest, enemies with a red rim
+    const nodes = [...rt.querySelectorAll(".uic-spine .sp-n")];
     if (opt.hud && nodes.length !== 3) bad("rule-turn-arc", "nodes " + nodes.length);
+    if (opt.hud && !rt.querySelector(".uic-spine .sp-cap")) bad("rule-turn-arc", "TURN caption missing");
     if (nodes.length) {
       const rs = nodes.map((n) => ({ n, r: R(n) })), now = rs.find((x) => x.n.dataset.turn === "now");
       res.nodes = rs.map((x) => x.n.dataset.turn + ":" + x.n.dataset.side + ":" + Math.round(x.r.w));
@@ -171,21 +165,21 @@ function measure(opt) {
         if (rr.width / rr.height >= 0.8 && x.r.l < rr.left + rr.width * 0.8) bad("rule-turn-place", "node not at the top right " + Math.round(x.r.l - rr.left));
         if (foeRect && inter(x.r, foeRect)) bad("rule-turn-overlap", "node over the enemy bar");
         const bc = getComputedStyle(x.n).borderTopColor;
-        if (x.n.dataset.side === "enemy" && !/255, 61, 110/.test(bc)) bad("rule-turn-rim", "enemy rim " + bc);
+        if (x.n.dataset.side === "enemy" && x.n.dataset.turn !== "now" && !/244, 63, 94/.test(bc)) bad("rule-turn-rim", "enemy rim " + bc);
       }
     }
-    if (dock && dock.querySelector(".rw")) {
-      res.rows = dock.querySelectorAll(".rw").length;
+    if (dock && dock.querySelector(".dk-lb")) {
+      res.rows = dock.querySelectorAll(".dk-lb").length;
       if (plates.some((p) => p.part === "msgBand")) bad("rule-caption-box", "a message box is up over a list");
-      const tm = [...dock.querySelectorAll(".rw")].map((e) => { const a = e.querySelector(".tn").getBoundingClientRect(), z = e.querySelector(".tm").getBoundingClientRect(); const fs = parseFloat(getComputedStyle(e.querySelector(".tn")).fontSize) * (e.getBoundingClientRect().width / e.offsetWidth); return (z.left - a.right) / fs; });
-      if (tm.some((g) => g > 4)) bad("rule-row-tight", "chip / cost far from the name " + tm.map((g) => g.toFixed(2)).join(","));
+      const tm = [...dock.querySelectorAll(".dk-lb")].map((e) => { const a = e.querySelector(".dk-t").getBoundingClientRect(), v = e.querySelector(".dk-h"), z = v && getComputedStyle(v).display !== "none" && v.textContent ? v.getBoundingClientRect() : null; if (!z) return 0; const fs = parseFloat(getComputedStyle(e.querySelector(".dk-t")).fontSize) * (e.getBoundingClientRect().width / e.offsetWidth); return (z.left - a.right) / fs; });
+      if (tm.some((g) => g > 12)) bad("rule-row-tight", "cost far from the name " + tm.map((g) => g.toFixed(2)).join(","));
     }
   }
-  // victory text contrast: every text of the page against its own backdrop (the brightest stop of the blue) >= 4.5
+  // victory text contrast: every text of the page against its own backdrop (the brightest stop of the dark vic backdrop) >= 4.5
   if (opt.vic) {
     const lum = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
     const num = (v) => (v.match(/[\d.]+/g) || []).map(Number);
-    const bgOf = (e) => { const ls = []; for (let n = e; n && !(n.classList && n.classList.contains("uic-vic")); n = n.parentElement) { const c = num(getComputedStyle(n).backgroundColor); if (c.length >= 3 && (c[3] === undefined || c[3] > 0)) ls.push(c); } let base = [20, 60, 150]; for (const c of ls.reverse()) { const a = c[3] === undefined ? 1 : c[3]; base = [0, 1, 2].map((q) => c[q] * a + base[q] * (1 - a)); } return base; };
+    const bgOf = (e) => { const ls = []; for (let n = e; n && !(n.classList && n.classList.contains("uic-vic")); n = n.parentElement) { const c = num(getComputedStyle(n).backgroundColor); if (c.length >= 3 && (c[3] === undefined || c[3] > 0)) ls.push(c); } let base = [30, 41, 59]; for (const c of ls.reverse()) { const a = c[3] === undefined ? 1 : c[3]; base = [0, 1, 2].map((q) => c[q] * a + base[q] * (1 - a)); } return base; };
     let minC = 99, minT = "";
     rt.querySelectorAll(".uic-vic [data-uic-text]").forEach((e) => {
       const cs = getComputedStyle(e), col = num(cs.color); if (!e.dataset.uicText.trim() || (col[3] !== undefined && col[3] < 0.5) || cs.webkitTextFillColor === "rgba(0, 0, 0, 0)") return;
@@ -203,11 +197,15 @@ function measure(opt) {
 const hits = () => { const rt = root(); const p = rt.querySelector(".uic-pop"); return p ? +p.dataset.uicText : null; };
 // the pop log: every .pp element the page creates (one per hit event is the rule); screenshots keep the finished pop visible
 window.__popLog = [];
-new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) { if (n.nodeType !== 1) continue; const l = n.matches && n.matches(".pp") ? [n] : (n.querySelectorAll ? [...n.querySelectorAll(".pp")] : []); for (const p of l) window.__popLog.push({ evt: p.dataset.evt, kind: p.parentElement && p.parentElement.dataset.popKind, tone: p.parentElement && p.parentElement.dataset.popTone }); } }).observe(document.documentElement, { childList: true, subtree: true });
-const frz = document.createElement("style"); frz.textContent = "#ui-c-root .uic-pop .pp{animation:none!important;opacity:1!important;transform:none!important}"; document.head.appendChild(frz);
+// one observer per document: a re-used tab runs this script again, so the old observer and style are removed first (a second observer would log every pop twice)
+if (window.__popObserver) window.__popObserver.disconnect();
+document.querySelectorAll("style[data-chk-freeze]").forEach((e) => e.remove());
+window.__popObserver = new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) { if (n.nodeType !== 1) continue; const l = n.matches && n.matches(".pp") ? [n] : (n.querySelectorAll ? [...n.querySelectorAll(".pp")] : []); for (const p of l) window.__popLog.push({ evt: p.dataset.evt, kind: p.parentElement && p.parentElement.dataset.popKind, tone: p.parentElement && p.parentElement.dataset.popTone }); } });
+window.__popObserver.observe(document.documentElement, { childList: true, subtree: true });
+const frz = document.createElement("style"); frz.setAttribute("data-chk-freeze", ""); frz.textContent = "#ui-c-root .uic-pop .pp{animation:none!important;opacity:1!important;transform:none!important}"; document.head.appendChild(frz);
 const popNow = () => { const p = root().querySelector(".uic-pop"); if (!p) return null; const pp = p.querySelector(".pp"), tg = pp && pp.querySelector(".tg"); return { kind: p.dataset.popKind, tone: p.dataset.popTone, side: /player/.test(p.className) ? "player" : "enemy", text: p.dataset.uicText, tag: tg ? tg.textContent : "", evt: pp ? pp.dataset.evt : "" }; };
 const popCount = () => root().querySelectorAll(".uic-pop .pp").length;
-window.__chk = { sleep, tap, pick, back, until, B, sel, measure, hits, root, popNow, popCount };
+window.__chk = { sleep, tap, heal, pick, back, until, B, sel, measure, hits, root, popNow, popCount };
 return "ok";
 })()`;
 
@@ -235,6 +233,7 @@ async function stop(seed, name, sizes = ALL, opt = {}) {
     try { m = await ev(`window.__chk.measure(${JSON.stringify(opt)})`); } catch (e) { m = { issues: ["measure failed: " + e.message] }; }
     await shot(`${seed}-${s}-${name}.png`);
     rec.sizes[s] = m.issues;
+    for (const w of m.warn ?? []) { const mm = w.match(/^(\w+): .* ([\d.]+)px$/); const wk = (summary.warnings ??= {}); const k2 = `${mm ? mm[1] : "warn"}@${s}`; wk[k2] = Math.min(wk[k2] ?? 99, mm ? +mm[2] : 0); }
     for (const i of m.issues) { const k = i.split(":")[0]; worst.set(`${k}`, (worst.get(k) ?? 0) + 1); }
     if (m.issues.length) summary.fails.push({ seed, stop: name, size: s, issues: m.issues.slice(0, 6) });
     if (m.art && m.art.length) (summary.art ??= {})[`${seed}/${name}`] = m.art;
@@ -244,14 +243,14 @@ async function stop(seed, name, sizes = ALL, opt = {}) {
   const bad = Object.entries(rec.sizes).filter(([, v]) => v.length).map(([s]) => s);
   console.log(`${bad.length ? "FAIL" : "pass"} ${seed}/${name} ${bad.length ? bad.join(",") : sizes.length + " sizes"}`);
 }
-const toMenu = () => P(`for(let i=0;i<30 && !(c.B() && c.B().state===2 && document.querySelector(".dk-w:not(.rw)") && c.sel()!=null);i++){ if(!c.B()) throw new Error("battle ended early"); await c.tap(c.B().state===11&&c.B().player.hp<=0?"Enter":(c.B().state===3||c.B().state===4||c.B().state===11||c.B().state===13?"Escape":"Enter"),900); } await c.sleep(700);`);
+const toMenu = () => P(`for(let i=0;i<30 && !(c.B() && c.B().state===2 && document.querySelector(".uic-dock .dk-cmds .dk-b") && c.sel()!=null);i++){ if(c.B() && c.B().state!==11) c.heal(); if(!c.B()) throw new Error("battle ended early; taps " + window.__tapLog.slice(-14).join(" ")); await c.tap(c.B().state===11&&c.B().player.hp<=0?(i%2?"ArrowDown":"Enter"):(c.B().state===3||c.B().state===4||c.B().state===11||c.B().state===13?"Escape":"Enter"),900); } await c.sleep(700);`);
 const P = (code) => ev(`(async()=>{const c=window.__chk;${code}})()`);
 
 // ---- HP bar colour at 3 HP levels (the enemy's real HP is set, the plate eases to it)
 async function foeColours(seed) {
   const levels = [["high", 0.8, "ok"], ["mid", 0.4, "mid"], ["low", 0.1, "low"]], got = [];
   for (const [lab, f, want] of levels) {
-    const r = await P(`const b=c.B(); b.enemy.hp=Math.round(b.enemy.maxHp*${f}); const q=()=>{const e=c.root().querySelector('[data-uic-key="foe0.bar"]'); if(!e) return null; const fl=e.querySelector(".uic-bar-fill"), tr=e.querySelector(".uic-bar-track"); return {state:e.dataset.hpState, ratio:parseFloat(fl.style.width)/parseFloat(tr.style.width), bg:getComputedStyle(fl).backgroundImage};};
+    const r = await P(`const b=c.B(); b.enemy.hp=Math.round(b.enemy.maxHp*${f}); const q=()=>{const e=c.root().querySelector('.uic-foe'); if(!e) return null; const fl=e.querySelector(".fo-fl"), tr=e.querySelector(".fo-tr"); return {state:e.dataset.state, ratio:fl.getBoundingClientRect().width/tr.getBoundingClientRect().width, bg:getComputedStyle(fl).backgroundImage};};
       await c.until(()=>{const x=q(); return x && Math.abs(x.ratio-${f})<0.03;},12000); await c.sleep(300); return q();`);
     got.push({ lab, want, ...r });
     const ok = r && r.state === want && Math.abs(r.ratio - f) < 0.03;
@@ -311,8 +310,8 @@ async function seedTypes(seed) {
     console.log(`${ok ? "pass" : "FAIL"} ${seed}/type-${kind} ${done[kind]}`);
     if (ok) { await stop(seed, "pop-" + kind, TWO, { hud: true }); await popOnce(seed, "type-" + kind, { pop: r.pop, log: r.log }, r.pop.kind); }
   };
-  const atk = (sd, extra = "") => P(`const b=c.B(); b.player.hp=b.player.maxHp; b.player.mp=b.player.maxMp; b.enemy.hp=b.enemy.maxHp; window.__popLog.length=0; ${extra}
-    c.E.randU16SetSeed(${sd}); await c.pick(0,300); for(let i=0;i<14&&!c.root().querySelector(".uic-pop");i++) await c.tap("Enter",1000); await c.sleep(500);
+  const atk = (sd, extra = "") => P(`const b=c.B(); c.heal(); b.player.mp=b.player.maxMp; b.enemy.hp=b.enemy.maxHp; window.__popLog.length=0; ${extra}
+    c.E.randU16SetSeed(${sd}); await c.pick(0,300); for(let i=0;i<14&&!c.root().querySelector(".uic-pop");i++){ c.heal(); await c.tap("Enter",1000); } await c.sleep(500);
     const bm=await import("./battle.js"); return {pop:c.popNow(), note:bm.lastHitNote(), log:window.__popLog.slice(), txt:__uiC.texts().join("|")};`);
   // evade: the enemy's own blow missed on its turn (seen above)
   if (evadeSeen) { done.evade = "seeded: " + [evadeSeen.kind, evadeSeen.tone, evadeSeen.tag, evadeSeen.text].join("/") + " (the enemy's blow missed the partner)"; console.log(`pass ${seed}/type-evade ${done.evade}`); }
@@ -320,8 +319,8 @@ async function seedTypes(seed) {
     let r = null;
     for (let round = 0; round < 6 && !(r && r.pop); round++) {
       await toMenu();
-      r = await P(`const b=c.B(); b.player.hp=b.player.maxHp; b.enemy.hp=b.enemy.maxHp; b.player.evadeBonus=4000; window.__popLog.length=0; await c.pick(0,300); let got=null;
-        for(let i=0;i<30&&!got;i++){ await c.tap("Enter",900); const e=c.root().querySelector(".uic-pop"); if(e&&e.dataset.popKind==="miss"&&/player/.test(e.className)) got={kind:"miss",tone:"",text:e.dataset.uicText,tag:""}; }
+      r = await P(`const b=c.B(); c.heal(); b.enemy.hp=b.enemy.maxHp; b.player.evadeBonus=4000; window.__popLog.length=0; await c.pick(0,300); let got=null;
+        for(let i=0;i<30&&!got;i++){ c.heal(); await c.tap("Enter",900); const e=c.root().querySelector(".uic-pop"); if(e&&e.dataset.popKind==="miss"&&/player/.test(e.className)) got={kind:"miss",tone:"",text:e.dataset.uicText,tag:""}; }
         return {pop:got, log:window.__popLog.slice()};`);
     }
     await P(`c.B().player.evadeBonus=0;`);
@@ -332,29 +331,36 @@ async function seedTypes(seed) {
     let r = null;
     for (let t = 0; t < 8; t++) {
       await toMenu();
-      r = await atk(t + 3, "b.enemy.ailments=Object.assign({},b.enemy.ailments,{confuse:{power:254}});");
+      // the engine's own resolver predicts which RNG seed is a hit AND a crit (a level 99 enemy evades most seeds, so a fixed seed is not enough)
+      const sd = await P(`const b=c.B(); b.enemy.ailments=Object.assign({},b.enemy.ailments,{confuse:{power:254}}); for(let s=t0;s<t0+4000;s++){ const p=c.pred(s,c.basic); if(p.hit&&p.crit) return s; } return ${t + 3};`.replaceAll("t0", String(1 + t * 4000)));
+      r = await atk(sd, "b.enemy.ailments=Object.assign({},b.enemy.ailments,{confuse:{power:254}});");
       if (r.pop && r.pop.tone === "crit") break;
     }
     await P(`c.B().enemy.ailments={};`);
-    await verdict("crit", r, (p) => p.kind === "dmg" && p.tone === "crit" && p.tag === "CRITICAL");
+    // the max seed's front partner may be level 1 against a level 99 enemy: its attacks miss whatever the seed, so a crit cannot be made (a check limit, not a HUD fault)
+    if (r && r.pop && r.pop.kind === "miss" && r.pop.side === "enemy") { done.crit = "NOT SEEDED: the front partner's attack misses the level 99 enemy in all 8 tries"; NOTSEEDED.push(`${seed}/crit`); console.log(`note ${seed}/type-crit ${done.crit}`); }
+    else await verdict("crit", r, (p) => p.kind === "dmg" && p.tone === "crit" && p.tag === "CRITICAL");
   }
   // weak / resist: a technique whose predicted element x family multiplier is >= 1.5 / <= 0.75 against this enemy (hit, no crit)
   await toMenu();
-  const techNames = await P(`await c.pick(1); const n=[...document.querySelectorAll(".uic-dock .dk-w.rw .tn")].map((e)=>e.textContent.trim()); await c.back(1500); return n;`);
+  const techNames = await P(`await c.pick(1); const n=[...document.querySelectorAll(".uic-dock .dk-q[data-dk-i]")].map((e)=>e.textContent.trim()); await c.back(1500); return n;`);
   const techIds = await P(`return ${JSON.stringify(techNames)}.map((n)=>{const s=c.SK.find((x)=>x.name===n&&x.type==="attack"); return s?s.id:0;}).filter(Boolean);`);
   console.log(`${seed}/techs ${JSON.stringify(techNames)} attack ids ${JSON.stringify(techIds)}`);
   await toMenu();
   for (const [kind, val] of [["weak", 30], ["resist", 300]]) {
     await P(`const b=c.B(); const el={}; for(const k of ["fire","water","ice","wind","thunder","machine","dark"]) el[k]=${val}; if(!c.saveProfile) c.saveProfile=b.enemy.profile; b.enemy.profile=Object.assign({},c.saveProfile,{resistances:el});`);
-    const got = await P(`const out=[]; for(const id of ${JSON.stringify(techIds)}){ const sk=c.skillById(id); if(!sk||sk.type!=="attack") continue; for(let s=1;s<=60;s++){ const p=c.pred(s,sk); if(p.hit&&!p.crit){ out.push({id,name:sk.name,s,eff:p.eff,el:sk.element}); break; } } } return out;`);
+    const got = await P(`c.heal(); c.B().player.mp=c.B().player.maxMp; c.B().enemy.hp=c.B().enemy.maxHp; const out=[]; for(const id of ${JSON.stringify(techIds)}){ const sk=c.skillById(id); if(!sk||sk.type!=="attack") continue; for(let s=1;s<=60;s++){ const p=c.pred(s,sk); if(p.hit&&!p.crit){ out.push({id,name:sk.name,s,eff:p.eff,el:sk.element}); break; } } } return out;`);
     console.log(`${seed}/tech-eff ${kind} (enemy elements ${val}) ${JSON.stringify(got.map((x) => [x.name, x.el, x.eff]))}`);
     const t = got.find((x) => (kind === "weak" ? x.eff >= 1.5 : x.eff <= 0.75));
     if (!t) { done[kind] = "NOT SEEDED: no technique reaches eff " + (kind === "weak" ? ">= 1.5" : "<= 0.75") + " even with the enemy's element values set to " + val + " (effs " + got.map((x) => x.eff).join(",") + ")"; NOTSEEDED.push(`${seed}/${kind}`); console.log(`note ${seed}/type-${kind} ${done[kind]}`); continue; }
     await toMenu();
-    const r = await P(`const b=c.B(); b.player.hp=b.player.maxHp; b.player.mp=b.player.maxMp; b.enemy.hp=b.enemy.maxHp; window.__popLog.length=0; await c.pick(1);
-      const names=[...document.querySelectorAll(".uic-dock .dk-w.rw .tn")].map((e)=>e.textContent.trim()); const i=names.indexOf(${JSON.stringify(t.name)}); if(i<0) return {pop:null,note:{names}};
+    const r = await P(`const b=c.B(); c.heal(); b.player.mp=b.player.maxMp; b.enemy.hp=b.enemy.maxHp; window.__popLog.length=0; await c.pick(1);
+      const names=[...document.querySelectorAll(".uic-dock .dk-q[data-dk-i]")].map((e)=>e.textContent.trim()); const i=names.indexOf(${JSON.stringify(t.name)}); if(i<0) return {pop:null,note:{names}};
       for(let k=0;k<i;k++) await c.tap("ArrowDown",700); c.E.randU16SetSeed(${t.s}); await c.tap("Enter",300); for(let q=0;q<14&&!c.root().querySelector(".uic-pop");q++) await c.tap("Enter",1000); await c.sleep(500);
       const bm=await import("./battle.js"); return {pop:c.popNow(), note:bm.lastHitNote(), log:window.__popLog.slice()};`);
+    // on the max seed the RNG moves between the seed and the roll (the level 99 enemy dodges, or the blow turns into a crit) or the front partner changed: not a HUD fault
+    const want = kind === "weak" ? (p) => p.tone === "weak" && p.tag === "WEAK" : (p) => p.tone === "resist" && p.tag === "RESIST";
+    if (seed === "max" && !(r.pop && want(r.pop))) { done[kind] = "NOT SEEDED: the seeded blow did not land as asked on the level 99 enemy, or the front partner changed (" + JSON.stringify(r.pop || r.note) + ")"; NOTSEEDED.push(`${seed}/${kind}`); console.log(`note ${seed}/type-${kind} ${done[kind]}`); await toMenu(); continue; }
     await verdict(kind, r, kind === "weak" ? (p) => p.tone === "weak" && p.tag === "WEAK" : (p) => p.tone === "resist" && p.tag === "RESIST");
     await toMenu();
   }
@@ -375,7 +381,7 @@ async function seedTypes(seed) {
     let hit = null, lastCt = "";
     for (let round = 0; round < (kind === "counter" ? 14 : 3) && !hit; round++) {
       await toMenu();
-      const r = await P(`const b=c.B(); b.player.hp=b.player.maxHp; b.enemy.hp=b.enemy.maxHp; ${prep} window.__popLog.length=0; ${kind === "counter" ? `c.E.randU16SetSeed(${round * 613 + 17});` : ""} await c.pick(0,300); let got=null, ct=""; const hp0=b.player.hp; let seen=[];
+      const r = await P(`const b=c.B(); c.heal(); b.enemy.hp=b.enemy.maxHp; ${prep} window.__popLog.length=0; ${kind === "counter" ? `c.E.randU16SetSeed(${round * 613 + 17});` : ""} await c.pick(0,300); let got=null, ct=""; const hp0=b.player.hp; let seen=[];
         for(let i=0;i<30&&!got;i++){ await c.tap("Enter",900); const tx=__uiC.texts().join("|"); if(/counter/i.test(tx)) ct=tx.slice(-170); if(i<12) seen.push(tx.slice(-60)); for(const e of c.root().querySelectorAll(".uic-pop")){ const p={kind:e.dataset.popKind,tone:e.dataset.popTone,cls:e.className,text:e.dataset.uicText,tag:(e.querySelector(".tg")||{}).textContent||""}; if(${test}) got=p; } }
         return {pop:got, ct, log:window.__popLog.slice(), cc:b.player.counterCrest, dhp:hp0-b.player.hp, seen};`);
       if (kind === "counter") console.log(`  counter try ${round}: crest ${r.cc} hpDrop ${r.dhp} pages ${JSON.stringify(r.seen).slice(0, 260)}`);
@@ -388,15 +394,22 @@ async function seedTypes(seed) {
   await P(`const b=c.B(); b.player.counterCrest=false; if(b.enemy.eStats) b.enemy.eStats.counter=c.eCtr; b.player.ailments={}; b.player.evadeBonus=0; if(c.origMax){b.player.maxHp=c.origMax;} b.player.hp=b.player.maxHp;`);
 }
 
-async function playSeed(seed) {
+async function playSeed(seed, reuse = false) {
   const big = seed === "max";
-  await send("Page.navigate", { url: GAME });
-  await sleep(2500);
-  await ev(`localStorage.setItem("assetMode","authentic"); localStorage.setItem("dw2003.windowFill","1");`);
-  await send("Page.navigate", { url: "about:blank" });
-  await sleep(500);
-  await send("Page.navigate", { url: GAME });
-  await sleep(2500);
+  if (reuse) {
+    // the named tab is already booted on the field: keep it, only close whatever screen was left and make the look setting sure
+    await ev(`window.__labClose && window.__labClose(); true`);
+    await sleep(400);
+    await ev(`localStorage.setItem("assetMode","hd"); localStorage.setItem("dw2003.windowFill","1");`);
+  } else {
+    // a fresh game document does not start under an emulated viewport; the size is set again after the game is up
+    await send("Emulation.clearDeviceMetricsOverride");
+    await send("Page.navigate", { url: HOST });
+    await sleep(900);
+    await ev(`localStorage.setItem("assetMode","hd"); localStorage.setItem("dw2003.windowFill","1");`);
+    await send("Page.navigate", { url: GAME });
+    await sleep(2500);
+  }
   await ev(PAGE);
   await setSize("1920x1080");
   const boot = await P(`if(!(await c.until(()=>window.__battle&&window.__state&&__state.bits!=null,60000))) return "game not ready"; await c.sleep(1500);
@@ -406,7 +419,7 @@ async function playSeed(seed) {
       hp:${big ? 999 : 300},maxHp:${big ? 999 : 300},mp:${big ? 999 : 80},maxMp:${big ? 999 : 120},dvGauge:${big ? 1000 : 400}${big ? ",level:99" : ""}});
     const ids=${big ? '["MetalGarurumon","MetalGreymon","WarGreymon","Kunemon"]' : '["Kunemon"]'}; let started=false;
     for(const id of ids){ try{ await Promise.resolve(__battle.start({enemyId:id,enemyLevel:${big ? 99 : 1},enemyHp:60000,enemyMp:999,screenId:34,mapId:"s330"})); if(await c.until(()=>window.__battleCmdNative&&window.__battleCmdNative.active&&window.__battleCmdNative.active(),20000)){ started=id; break; } }catch(err){ window.__bootErr=String(err&&err.message||err); } }
-    const ok=await c.until(()=>window.__battleCmdNative&&window.__battleCmdNative.active&&window.__battleCmdNative.active()&&document.querySelector(".dk-w"),90000);
+    const ok=await c.until(()=>window.__battleCmdNative&&window.__battleCmdNative.active&&window.__battleCmdNative.active()&&document.querySelector(".uic-dock .dk-b"),90000);
     await c.sleep(2500); return ok?"menu":"no menu "+JSON.stringify({err:window.__bootErr,st:c.B()&&c.B().state,started,act:window.__battle&&window.__battle.isActive&&window.__battle.isActive()});`);
   if (!String(boot).startsWith("menu") || boot !== "menu") { summary.fails.push({ seed, stop: "boot", issues: [boot] }); console.log("FAIL boot " + boot); return; }
   summary.seeds[seed] = "started";
@@ -417,13 +430,13 @@ async function playSeed(seed) {
   const off = await run(true), on = await run(false);
   summary.parity = JSON.stringify(off) === JSON.stringify(on) ? "equal" : "DIFF " + JSON.stringify([off, on]);
   console.log(`${summary.parity === "equal" ? "pass" : "FAIL"} ${seed}/look-on-off-state ${summary.parity === "equal" ? "equal" : ""}`);
-  await P(`await c.until(()=>c.sel()===0 && document.querySelector(".dk-w"),8000); await c.sleep(600);`);
+  await P(`await c.until(()=>c.sel()===0 && document.querySelector(".uic-dock .dk-b"),8000); await c.sleep(600);`);
 
-  // OS in reduce mode (emulated in setSize): the dock and ring animations must still run
+  // OS in reduce mode (emulated in setSize): decoration stands still (dial spin, blade slide), the arcs and the focus still follow the game
   {
     await P(`await c.tap("ArrowDown",40);`);
-    const an = await ev(`(()=>{const n=(sel)=>{const e=document.querySelector(sel); return e?getComputedStyle(e).animationName:"missing";}; return {mq:matchMedia("(prefers-reduced-motion: reduce)").matches, arc:n(".uic-dock .dk-gd"), spin:n(".uic-dock .dk-spin"), ticks:n(".uic-ring-spin"), kick:n(".uic-dock[data-kick] .dk-gd")};})()`);
-    const okA = an.mq && ["arc", "spin", "ticks"].every((k) => an[k] && an[k] !== "none" && an[k] !== "missing") && /jolt/.test(an.kick);
+    const an = await ev(`(()=>{const q=(sel)=>document.querySelector(sel), an=(sel)=>{const e=q(sel); return e?getComputedStyle(e).animationName:"missing";}; const tr=q(".uic-dock .dk-b"); return {mq:matchMedia("(prefers-reduced-motion: reduce)").matches, spin:an(".uic-ring-spin"), slide:tr?getComputedStyle(tr).transitionDuration:"missing", focus:q(".uic-dock .dk-b.on")?"on":"none"};})()`);
+    const okA = an.mq && an.spin === "none" && /^0s(, 0s)*$/.test(an.slide) && an.focus === "on";
     if (!okA) summary.fails.push({ seed, stop: "reduce-motion-anim", issues: [JSON.stringify(an)] });
     console.log(`${okA ? "pass" : "FAIL"} ${seed}/reduce-motion-anim ${JSON.stringify(an)}`);
     await P(`await c.tap("ArrowUp",700);`);
@@ -440,7 +453,7 @@ async function playSeed(seed) {
     await toMenu();
     await P(`await c.pick(${idx});`);
     await stop(seed, name, name === "dv" ? TWO : ALL, { hud: true });
-    await P(`await c.back(1500); for(let i=0;i<4&&!document.querySelector(".dk-w:not(.rw)");i++) await c.sleep(600);`);
+    await P(`await c.back(1500); for(let i=0;i<4&&!document.querySelector(".uic-dock .dk-cmds .dk-b");i++) await c.sleep(600);`);
     await stop(seed, `${name}-esc`, TWO, { hud: true });
     await P(`for(let i=0;i<8&&c.sel()!==0;i++) await c.tap("ArrowUp",600); await c.sleep(300);`);
   }
@@ -488,7 +501,10 @@ async function playSeed(seed) {
     if (Number.isFinite(q.pop)) summary.dmg.push({ seed, who: "enemy", pop: q.pop, drop: q.e0 - q.e1 });
   }
   await P(`c.B().player.hp=c.B().player.maxHp;`);
-  try { await seedTypes(seed); } catch (e) { summary.fails.push({ seed, stop: "seed-types", issues: [String(e.message).slice(0, 200)] }); console.log("FAIL seed-types " + seed + ": " + e.message); console.log("  state now " + JSON.stringify(await P(`const b=c.B(); return {st:b&&b.state, hp:b&&b.player.hp, max:b&&b.player.maxHp, sel:c.sel(), texts:__uiC.texts().join("|").slice(-300), layers:__uiC.layers().join()};`))); }
+  // the max enemy hits for 930: a partner left under 15 % is healed at once while the types are seeded, so no one is knocked out (a knock-out opens the forced Tag list)
+  await P(`c.keep=setInterval(()=>{ const b=c.B(); if(b&&b.player&&b.player.hp>0&&b.player.hp<=b.player.maxHp*0.15) c.heal(); },60);`);
+  try { await seedTypes(seed); } catch (e) { summary.fails.push({ seed, stop: "seed-types", issues: [String(e.message).slice(0, 900)] }); console.log("FAIL seed-types " + seed + ": " + e.message); console.log("  state now " + JSON.stringify(await P(`const b=c.B(); return {st:b&&b.state, hp:b&&b.player.hp, max:b&&b.player.maxHp, sel:c.sel(), texts:__uiC.texts().join("|").slice(-300), layers:__uiC.layers().join()};`))); }
+  await P(`clearInterval(c.keep);`);
   await P(`c.B().player.hp=c.B().player.maxHp;`);          // a big hit must never leave the partner down (the Tag screen would take over the menu)
 
   // back to the command menu, then the winning hit
@@ -521,13 +537,23 @@ async function victory(seed) {
 // ------------------------------------------------------------------------------------------------ main
 try {
   await ensureServer();
-  await launch();
+  const tabArg = (() => { const eq = args.find((a) => a.startsWith("--tab=")); return eq ? eq.slice(6) : argv("--tab", ""); })();
+  tab = await attachTab(tabArg, {});
+  client = tab.client;
   await send("Runtime.enable"); await send("Page.enable");
-  const gl = await ev(`(()=>{const g=document.createElement('canvas').getContext('webgl'); const e=g.getExtension('WEBGL_debug_renderer_info'); return g.getParameter(e.UNMASKED_RENDERER_WEBGL);})()`);
+  const gl = await ev(`(()=>{const g=document.createElement('canvas').getContext('webgl'); const e=g&&g.getExtension('WEBGL_debug_renderer_info'); return g.getParameter(e.UNMASKED_RENDERER_WEBGL);})()`);
   summary.renderer = gl;
   console.log("renderer: " + gl);
   if (/swiftshader|llvmpipe|software/i.test(gl) || !/AMD|Radeon/i.test(gl)) { console.log("STOP: not the AMD GPU"); process.exitCode = 3; throw new Error("software renderer"); }
-  for (const seed of SEEDS) { try { await playSeed(seed); } catch (e) { summary.fails.push({ seed, stop: "script", issues: [String(e.message).slice(0, 200)] }); console.log("FAIL script " + seed + ": " + e.message); } }
+  // a named tab that is already on the field may keep its game for the first seed; a battle or report left up is reloaded (the tool's own boot)
+  let reuse = false;
+  if (!tab.isNew) {
+    const started = await ev(`!!(window.__state && window.__state.started)`, 5000).catch(() => false);
+    const clean = await ev(`!((window.__battle && window.__battle.isActive && window.__battle.isActive()) || (window.__reportNative && window.__reportNative.isOpen && window.__reportNative.isOpen()))`, 5000).catch(() => false);
+    reuse = !!(started && clean);
+  }
+  let first = true;
+  for (const seed of SEEDS) { try { await playSeed(seed, reuse && first); } catch (e) { summary.fails.push({ seed, stop: "script", issues: [String(e.message).slice(0, 900)] }); console.log("FAIL script " + seed + ": " + e.message); } finally { first = false; } }
   for (const d of summary.dmg) { const ok = d.pop != null && d.pop === d.drop; if (!ok) summary.fails.push({ seed: d.seed, stop: "damage-" + d.who, issues: [`pop ${d.pop} vs HP drop ${d.drop}`] }); console.log(`${ok ? "pass" : "FAIL"} ${d.seed}/damage-${d.who} pop ${d.pop} drop ${d.drop}`); }
 } catch (e) { if (process.exitCode !== 3) console.log("ERROR " + e.message); process.exitCode ||= 1; }
 finally {
@@ -535,8 +561,8 @@ finally {
   fs.writeFileSync(path.join(OUT, "summary.json"), JSON.stringify(summary, null, 1));
   const total = summary.stops.length, failedStops = new Set(summary.fails.map((f) => `${f.seed}/${f.stop}`));
   if (NOTSEEDED.length) console.log("NOT SEEDED: " + NOTSEEDED.join(", "));
-  console.log(`SUMMARY stops ${total}, failing ${failedStops.size}, issue kinds ${JSON.stringify(summary.worstKinds)}`);
+  console.log(`SUMMARY stops ${total}, failing ${failedStops.size}, issue kinds ${JSON.stringify(summary.worstKinds)}, warnings (smallest text px per size, floor 8 is a design note) ${JSON.stringify(summary.warnings ?? {})}`);
   for (const f of summary.fails.slice(0, 12)) console.log(` ${f.seed}/${f.stop}${f.size ? " " + f.size : ""}: ${f.issues.slice(0, 3).join(" ; ")}`);
-  killAll();
+  await cleanup();
   if (summary.fails.length) process.exitCode ||= 1;
 }

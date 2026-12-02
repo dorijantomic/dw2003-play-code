@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { applyRel, bleedFlags, dimOf, dx, dy, edges, placement, relative, snapRect } from "../web/ui-c/geometry.js";
 import { CLAIMS, claimFor, isPauseHome } from "../web/ui-c/claims.js";
 import { fitRun } from "../web/ui-c/text.js";
-import { barFill, plateShape } from "../web/ui-c/parts.js";
+import { barFill, plateShape, plateTone } from "../web/ui-c/parts.js";
 import { CURSOR_POSES, badgeSvg, isCursorToken, splitTokens } from "../web/ui-c/icons.js";
 import { begin, capturing, clipBounds, clipHook, end, runsHook } from "../web/ui-c/capture.js";
 
@@ -139,21 +139,46 @@ test("fit rule: shrink to 85 %, then drop the letter-spacing, and say when it st
 });
 
 // ------------------------------------------------------------------------------------------------ shapes, bars, icons
-test("plate shapes: the slants and chamfers of the C files, in design px times d", () => {
+test("plate shapes: Concept B rounded containers and crisp slanted editorial ribbons, in design px times d", () => {
     const sr = plateShape("sr", 500, 126, 1, 4, 2);
-    assert.equal(sr.outer, "polygon(0px 0px,500px 0px,460px 126px,0px 126px)");
+    assert.equal(sr.outer, "polygon(0px 0px,500px 0px,486px 126px,0px 126px)", "slanted right ribbon");
     assert.deepEqual(sr.box, { l: 0, t: 4, r: 4, b: 4 });
-    assert.equal(sr.inner, "polygon(0px 0px,494px 0px,457px 118px,0px 118px)");
+    assert.equal(sr.inner, "polygon(0px 0px,495px 0px,482px 118px,0px 118px)");
     const sl = plateShape("sl", 760, 64, 1, 4, 2);
-    assert.equal(sl.outer, "polygon(40px 0px,760px 0px,760px 64px,0px 64px)");
-    assert.equal(sl.inner, "polygon(41px 0px,756px 0px,756px 56px,2px 56px)");
+    assert.equal(sl.outer, "polygon(16px 0px,760px 0px,760px 64px,0px 64px)", "slanted left header ribbon");
+    assert.equal(sl.inner, "polygon(16px 0px,756px 0px,756px 56px,0px 56px)");
     const row = plateShape("row", 300, 36, 1, 4, 2);
-    assert.equal(row.outer, "polygon(14px 0px,300px 0px,300px 36px,0px 36px,0px 14px)");
-    assert.equal(row.inner, "polygon(13px 0px,300px 0px,300px 34px,0px 34px,0px 13px)");
-    assert.deepEqual(row.box, { l: 0, t: 0, r: 0, b: 2 });
+    assert.equal(row.outer, "inset(0px round 12px)");
+    assert.equal(row.inner, "inset(0px round 11px)");
+    assert.deepEqual(row.box, { l: 4, t: 4, r: 4, b: 4 });
     assert.equal(plateShape("rowSolid", 300, 36, 1, 4, 2).inner, null);
+    const win = plateShape("ch", 240, 90, 1, 4, 2);
+    assert.equal(win.outer, "inset(0px round 18px)", "Concept B rounded window");
+    assert.equal(win.inner, "inset(0px round 14px)");
+    const blade = plateShape("bl", 300, 36, 1, 4, 2);
+    assert.equal(blade.outer, "polygon(10.08px 0px,300px 0px,289.92px 36px,0px 36px)", "Concept B slanted focus ribbon");
+    assert.deepEqual(blade.box, { l: 4, t: 4, r: 4, b: 4 });
+    assert.equal(plateShape("blSolid", 300, 36, 1, 4, 2).inner, null);
+    const card = plateShape("card", 486, 120, 1, 4, 2);
+    assert.equal(card.outer, "inset(0px round 22px)", "Concept B rounded party card");
+    const pill = plateShape("pill", 360, 58, 1, 4, 2);
+    assert.equal(pill.outer, "inset(0px round 29px)", "Concept B capsule pill");
     const big = plateShape("sr", 1500, 378, 3, 12, 6);
-    assert.equal(big.outer, "polygon(0px 0px,1500px 0px,1380px 378px,0px 378px)", "the slant scales with d");
+    assert.equal(big.outer, "polygon(0px 0px,1500px 0px,1458px 378px,0px 378px)", "the slant scales with d");
+});
+
+test("plate tones: the token a composer picked picks the alloy look", () => {
+    assert.equal(plateTone("var(--c-edge)"), "base");
+    assert.equal(plateTone("var(--c-orange)"), "focus");
+    assert.equal(plateTone("var(--c-focus-edge, #f59e0b)"), "focus");
+    assert.equal(plateTone("var(--c-empty-edge)"), "empty");
+    assert.equal(plateTone("var(--c-cyan)"), "live");
+    assert.equal(plateTone("var(--c-live)"), "live");
+    assert.equal(plateTone("var(--c-under)"), "slot", "an off row sits on its own under-edge: its own surface, hairline slate edge");
+    assert.equal(plateTone("var(--c-ledge)"), "slot");
+    assert.equal(plateTone("var(--c-key-edge)"), "plain", "a keycap is not a plate: sky hairline on the flat key body");
+    assert.equal(plateTone("var(--c-slot)"), "plain", "a body token as the edge stays flat");
+    assert.equal(plateTone("transparent"), "plain");
 });
 
 test("bars: the fill is a whole pixel width and never leaves the track", () => {

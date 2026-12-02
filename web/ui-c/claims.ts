@@ -26,7 +26,7 @@ const ROWLINE: UiClaim = { part: "rowLine", layer: "under" };
 const CHIP: UiClaim = { part: "pageChip", layer: "over" };
 const GRID_ART: UiClaim = { part: "gridArt", layer: "under", keepArt: true };
 const CURSOR_BOX: UiClaim = { part: "cursorBox", layer: "over" };
-// T5 the two-row confirm box (Buy / No, Yes / No): pages.js composeRows({ confirm }); layer "over" = above the art canvas, as the game
+// T5 the two-row confirm box (Buy / No, Yes / No): kit-book renderBookRows({ confirm }); layer "over" = above the art canvas, as the game
 // draws it over the card / item pictures
 const CONFIRM_BOX: UiClaim = Object.freeze({ part: "confirm", layer: "over" });
 // a claimed clip that carries small pictures inside its frame (the deck's element cubes, 16 x 16 pieces): the frame becomes the C

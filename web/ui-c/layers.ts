@@ -1,13 +1,13 @@
 // web/ui-c/layers.js -- look C kit: the DOM side. One root (#ui-c-root) in #stage, one layer per scope (key), four containers inside a
 // layer, bottom to top: under (wall, plate bodies), the art canvas, over (highlights, bars, cursors), text. Parts are kept by key and
 // rewritten only when their signature changes. A layer its owner has not refreshed for 3 display frames is removed.
-import { buildPart, fillPart } from "./parts.js";
+import { buildPart, fillPart, markPartEnter, markPartFlip } from "./parts.js";
 import { edges, snapRect } from "./geometry.js";
 import type { PartGeom } from "./parts.js";
 import type { UiLayerName, UiPart, UiRect } from "./types.js";
 
-/** One built part of a layer: its element and the signature it was last filled for. */
-interface PartRec { el: HTMLElement; sig: string; }
+/** One built part of a layer: its element, signature, last box, and last text (for page-flip detection). */
+interface PartRec { el: HTMLElement; sig: string; box: { left: number; top: number; width: number; height: number; }; text: string | undefined; }
 /** One scope's layer: the four containers, the art canvas and the parts it keeps by key. */
 interface ScopeRec {
     el: HTMLDivElement;
@@ -19,6 +19,7 @@ interface ScopeRec {
     seen: number;
     seenFrame: number;
     dim: number;
+    waitingReveal: boolean;
     last: { descs: number; } | null;
 }
 /** The page rects of one frame (frameGeometry). */
@@ -65,7 +66,7 @@ function scopeFor(key: string) {
     el.append(under, art, over, text);
     // ETS item 9: ensureRoot (prepare) ran before any scope is made, so the root exists
     root!.appendChild(el);
-    s = { el, c: { under, over, text }, art, artCtx: null, artUsed: false, maps: { under: new Map(), over: new Map(), text: new Map() }, seen: 0, seenFrame: 0, dim: -1, last: null };
+    s = { el, c: { under, over, text }, art, artCtx: null, artUsed: false, maps: { under: new Map(), over: new Map(), text: new Map() }, seen: 0, seenFrame: 0, dim: -1, waitingReveal: false, last: null };
     scopes.set(key, s);
     return s;
 }
@@ -88,7 +89,7 @@ export function prepare(key: string, stage: HTMLElement | null, canvas: HTMLCanv
 
 const KIND_LAYER: Record<string, UiLayerName> = { text: "text", type: "under" };
 /** Kinds that never bleed to the stage edge (a balloon at the screen edge stays a balloon). index.js check() uses the same set. */
-export const NO_BLEED = new Set(["text", "type", "chevron", "icon", "bar", "corners", "bracket", "balloon", "ring", "dock", "pop", "node", "svg-nb"]);
+export const NO_BLEED = new Set(["text", "type", "chevron", "icon", "bar", "corners", "bracket", "balloon", "ring", "ringGauge", "dock", "pop", "foe", "spine", "tl", "svg-nb"]);
 
 /** A page rect (relative to the root) as a CSS inset() over the root's `limit` box. */
 export const clipInset = (c: { left: number; top: number; right: number; bottom: number; width: number; height: number; }, limit: { width: number; height: number; }) => {
@@ -111,6 +112,16 @@ export function commit(key: string, descs: UiPart[], pl: { s: number; sy: number
     root!.style.setProperty("--d", `${ed.d}px`);
     const origin = { x: geo.limit.left, y: geo.limit.top };
     const limitRel = { left: 0, top: 0, right: geo.limit.width, bottom: geo.limit.height };
+    const hadParts = s.maps.under.size + s.maps.over.size + s.maps.text.size > 0;
+    // If a PS1 native-session opened behind a black fade (dim > 0.45), hold a reveal flag and replay the entrance
+    // choreography the moment brightness lifts past 0.45 so the entrance is never wasted in the dark.
+    if (!hadParts && dim > 0.45) s.waitingReveal = true;
+    const revealing = s.waitingReveal && dim <= 0.45;
+    if (revealing) s.waitingReveal = false;
+
+    let added = 0, textChanged = 0;
+    const changedTextRecs: { el: HTMLElement; desc: UiPart; }[] = [];
+    const allRecs: { el: HTMLElement; desc: UiPart; }[] = [];
     const order: Record<UiLayerName, { key: string; el: HTMLElement; }[]> = { under: [], over: [], text: [] };
     for (const d of descs) {
         const layer = (d.layer ?? KIND_LAYER[d.kind] ?? "over") as UiLayerName;      // ETS item 9: the claims only name the three layers
@@ -119,18 +130,53 @@ export function commit(key: string, descs: UiPart[], pl: { s: number; sy: number
             : snapRect(d.rect!, pl, origin, limitRel, !NO_BLEED.has(d.nb ? "svg-nb" : d.kind));    // ETS item 9: only a `full` part has no rect
         const g = { rect: r, ed, sx: d.sx ?? 1, sy: d.sy ?? 1 };
         const sig = `${JSON.stringify(d)}|${r.left},${r.top},${r.width},${r.height}|${pl.s}`;
+        const box = { left: r.left, top: r.top, width: r.width, height: r.height };
         const map = s.maps[layer];
         let rec = map.get(d.key);
-        if (!rec) { rec = { el: buildPart(d, g), sig }; map.set(d.key, rec); }
-        else if (rec.sig !== sig) { fillPart(rec.el, d, g); rec.sig = sig; }
+        if (!rec) { rec = { el: buildPart(d, g), sig, box, text: d.text }; map.set(d.key, rec); added++; }
+        else if (rec.sig !== sig) {
+            const moved = Math.abs(rec.box.left - box.left) > 36 || Math.abs(rec.box.top - box.top) > 36
+                || Math.abs(rec.box.width - box.width) > 48 || Math.abs(rec.box.height - box.height) > 36;
+            if (d.kind === "text" && rec.text !== d.text) { textChanged++; changedTextRecs.push({ el: rec.el, desc: d }); }
+            fillPart(rec.el, d, g);
+            if (moved) markPartEnter(rec.el, d);
+            rec.sig = sig;
+            rec.box = box;
+            rec.text = d.text;
+        }
+        allRecs.push({ el: rec.el, desc: d });
         rec.el.dataset.uicKind = d.nb ? "svg-nb" : d.kind;
         rec.el.dataset.uicNative = JSON.stringify(d.full ? { full: true } : d.rect);
         order[layer].push({ key: d.key, el: rec.el });
     }
+    let removed = 0;
     for (const layer of ["under", "over", "text"] as const) {
         const cont = s.c[layer], keep = new Set(order[layer].map((o) => o.key));
-        for (const [k, rec] of s.maps[layer]) if (!keep.has(k)) { rec.el.remove(); s.maps[layer].delete(k); }
+        for (const [k, rec] of s.maps[layer]) if (!keep.has(k)) { rec.el.remove(); s.maps[layer].delete(k); removed++; }
         order[layer].forEach((o, i: number) => { if (cont.children[i] !== o.el) cont.insertBefore(o.el, cont.children[i] ?? null); });
+    }
+    const pulseArt = () => {
+        if (typeof s.art.classList?.remove !== "function") return;
+        s.art.classList.remove("uic-art-in");
+        void s.art.offsetWidth;
+        s.art.classList.add("uic-art-in");
+    };
+    if (revealing) {
+        // Re-trigger staggered entrance cleanly now that the PS1 black fade has lifted
+        for (const { el } of allRecs) el.className = String(el.className ?? "").replace(/\buic-(?:enter(?:-[a-z]+)?|focus-pop|flip)\b/g, "").replace(/\s+/g, " ").trim();
+        void s.el.offsetWidth;
+        for (const { el, desc } of allRecs) markPartEnter(el, desc);
+        pulseArt();
+    } else if (hadParts && (added >= 4 || (removed >= 3 && added >= 2))) {
+        pulseArt();
+    } else if (hadParts && textChanged >= 3) {
+        // List page flip / tab switch / L1-R1 partner cycle: subtle crisp sweep across changed lines + art icons
+        for (const { el } of changedTextRecs) el.className = String(el.className ?? "").replace(/\buic-flip\b/g, "").replace(/\s+/g, " ").trim();
+        void s.el.offsetWidth;
+        changedTextRecs.forEach(({ el, desc }, i) => markPartFlip(el, desc, i));
+        pulseArt();
+    } else if (!hadParts && added > 0 && typeof s.art.classList?.add === "function") {
+        s.art.classList.add("uic-art-in");
     }
     const cp = clip ? clipInset(snapRect(clip, pl, origin, limitRel, true), geo.limit) : "";
     if (s.el.style.clipPath !== cp) s.el.style.clipPath = cp;
@@ -139,22 +185,42 @@ export function commit(key: string, descs: UiPart[], pl: { s: number; sy: number
     if (!rafId) rafId = requestAnimationFrame(tick);
 }
 
+/** Detach a scope from live layout checks and play a short non-blocking GPU exit animation before removing it. */
+function leaveScope(el: HTMLDivElement, immediate = false) {
+    if (immediate || typeof window === "undefined" || el.classList.contains("uic-leaving")) {
+        el.remove();
+        return;
+    }
+    el.classList.add("uic-leaving");
+    el.setAttribute("aria-hidden", "true");
+    for (const node of el.querySelectorAll<HTMLElement>("[data-uic-native],[data-uic-text],[data-uic-focus],[data-uic-fits]")) {
+        delete node.dataset.uicNative;
+        delete node.dataset.uicText;
+        delete node.dataset.uicFocus;
+        delete node.dataset.uicFits;
+    }
+    let done = false;
+    const finish = () => { if (done) return; done = true; el.remove(); };
+    el.addEventListener("animationend", finish, { once: true });
+    setTimeout(finish, 260);
+}
+
 function tick() {
     rafId = 0;
     frameNo++;
     const now = performance.now();
     for (const [key, s] of scopes) {
-        if (now - s.seen > EXPIRE_MS && frameNo - s.seenFrame >= EXPIRE_FRAMES) { s.el.remove(); scopes.delete(key); }
+        if (now - s.seen > EXPIRE_MS && frameNo - s.seenFrame >= EXPIRE_FRAMES) { scopes.delete(key); leaveScope(s.el); }
     }
     if (scopes.size) rafId = requestAnimationFrame(tick);
 }
 
-/** Remove a scope now (its owner is drawing pixels again). */
-export function hide(key: string) {
+/** Remove a scope now (its owner is drawing pixels again). Pass `immediate = true` to skip the exit animation. */
+export function hide(key: string, immediate = false) {
     const s = scopes.get(key);
     if (!s) return;
-    s.el.remove();
     scopes.delete(key);
+    leaveScope(s.el, immediate);
 }
 
 export const scopeKeys = () => [...scopes.keys()];

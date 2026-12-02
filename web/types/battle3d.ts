@@ -57,6 +57,9 @@ export type ActorResources = [
   object | null | undefined,
 ];
 
+// A sky-ring join: one 3D corner used with the strip's left-border u and its right-end u over rows v0..v1 (core/arena-joins.ts).
+export interface WrapJoin { uLeft: number; uRight: number; v0: number; v1: number; }
+
 // One arena/backdrop layer's GL buffers (`_arenaGroupBuf` / `_bdGroupBuf`), with the per-layer
 // extras the cull and the atmosphere moon pick keep on it.
 export interface ArenaGroupBuf {
@@ -74,6 +77,8 @@ export interface ArenaGroupBuf {
   pos?: number[];
   /** the layer's UVs, kept for the battle atmosphere moon pick */
   uv?: number[];
+  /** the sky ring's wrap joins (HD only), repaired in the sheet when it is uploaded */
+  wrapJoins?: WrapJoin[];
   /** triangle -> the triangle whose projected sign governs it */
   cullRef?: number[] | null;
   /** the change stages' mesh rotation track (tools/extract_arenas.py ROT_KEY_PACKS) */

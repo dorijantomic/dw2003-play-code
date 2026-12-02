@@ -5,10 +5,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { claimFor } from "../web/ui-c/claims.js";
 import { begin, clipHook, end } from "../web/ui-c/capture.js";
-import {
-    LOCKED_ROW, cardStates, cyclePulse, composeBracket, composeDetail, readInfoRuns, composeInfoCard, switchTreePath, composeSwitchWindow,
-    shopDetailRects, composeArrows, composeWindowPage,
-} from "../web/ui-c/pages.js";
+import { cyclePulse, composePausePage } from "../web/ui-c/pages.js";
+import { renderWindowPage } from "../web/ui-c/kit-window-page.js";
+import { readInfoRuns } from "../web/ui-c/read-window.js";
+import { renderDetail, renderInfoCard, renderSwitchWindow, renderArrows, switchTreePath, shopDetailRects } from "../web/ui-c/kit-window.js";
 import { bracketPath, stripesGradient } from "../web/ui-c/parts.js";
 
 const ID = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
@@ -40,18 +40,9 @@ test("capture: a claim with layers: true gets the clip's sheet layers as rects r
 });
 
 // ------------------------------------------------------------------------------------------------ highlight state + colour cycle
-test("card states come from the highlight's palette row: row 8 = the held (locked) partner, any other row = the cursor", () => {
-    assert.equal(LOCKED_ROW, 8);
-    const cards = [{ y: 17 }, { y: 63 }, { y: 109 }];
-    assert.deepEqual(cardStates(cards, []), ["normal", "normal", "normal"]);
-    assert.deepEqual(cardStates(cards, [{ y: 63, row: 8 }, { y: 17, row: 3 }]), ["on", "locked", "normal"]);
-    assert.deepEqual(cardStates(cards, [{ y: 110, row: 0 }]), ["normal", "normal", "on"], "within 3 native of the card");
-    assert.deepEqual(cardStates(cards, [{ y: 40, row: 0 }]), ["normal", "normal", "normal"], "between cards = none");
-});
-
-test("cyclePulse: orange at row 0, amber at row 4, back again; period 8", () => {
-    assert.equal(cyclePulse(0), "#f89800");
-    assert.equal(cyclePulse(4), "#ffd26a");
+test("cyclePulse: amber at row 0, light gold at row 4, back again; period 8", () => {
+    assert.equal(cyclePulse(0), "#f59e0b");
+    assert.equal(cyclePulse(4), "#fcd34d");
     assert.equal(cyclePulse(8), cyclePulse(0));
     assert.equal(cyclePulse(2), cyclePulse(6), "a triangle wave: up and down the same steps");
     assert.notEqual(cyclePulse(2), cyclePulse(0));
@@ -60,17 +51,6 @@ test("cyclePulse: orange at row 0, amber at row 4, back again; period 8", () => 
 });
 
 // ------------------------------------------------------------------------------------------------ swap bracket
-test("the swap bracket: arrows 7 native below the top and 8 above the bottom, for both bracket heights", () => {
-    for (const [h, rel, want] of [[106, ID, [7, 98]], [61, ID, [7, 53]], [61, { ...ID, a: 1.5, d: 1.5 }, [10.5, 79.5]]]) {
-        const out = [];
-        composeBracket(part({ part: "bracket", x: 100, y: 20, w: 24, h, rel }), out);
-        assert.equal(out.length, 1);
-        assert.equal(out[0].kind, "bracket");
-        assert.equal(out[0].layer, "over");
-        assert.deepEqual(out[0].arrows, want);
-    }
-});
-
 test("bracketPath: one bar from the top arrow to the bottom arrow, one head per arrow; none without arrows", () => {
     assert.equal(bracketPath(72, 318, 3, []), "");
     const d = bracketPath(72, 318, 3, [21, 294]);
@@ -88,7 +68,7 @@ test("the item detail band is full width with three dividers; numbers right-anch
         { text: "far", x: 10, y: 10 },
     ];
     const out = [], used = new Set();
-    composeDetail(part({ part: "detail", x: 0, y: 98, w: 320, h: 16 }), runs, used, out);
+    renderDetail(part({ part: "detail", x: 0, y: 98, w: 320, h: 16 }), runs, used, out);
     const band = out.find((o) => o.key === "detail.band");
     assert.equal(band.rect.x, 0); assert.equal(band.rect.w, 320);
     assert.equal(out.filter((o) => /^detail\.div/.test(o.key)).length, 3);
@@ -118,7 +98,7 @@ test("readInfoRuns: the name is the top non-label run; LV / HP / MP rows read th
 
 test("composeInfoCard: bars from the drawn numbers, cur/max text, every run on the card used", () => {
     const runs = infoRuns(), used = new Set(), out = [];
-    composeInfoCard(part({ part: "info", shape: "sr", x: 0, y: 0, w: 190, h: 60 }), 0, runs, used, out);
+    renderInfoCard(part({ part: "info", shape: "sr", x: 0, y: 0, w: 190, h: 60 }), 0, runs, used, out);
     const bars = out.filter((o) => o.kind === "bar");
     assert.equal(bars.length, 2);
     assert.ok(Math.abs(bars[0].ratio - 40 / 86) < 1e-9);
@@ -144,7 +124,7 @@ test("composeSwitchWindow: window plate, a frame per capsule cell, the tree as a
         { x: 58, y: 104, w: 44, h: 71 },
     ];
     const out = [];
-    composeSwitchWindow(part({ part: "switchWin", x: 160, y: 40, w: 220, h: 180, layers }), 0, out);
+    renderSwitchWindow(part({ part: "switchWin", x: 160, y: 40, w: 220, h: 180, layers }), 0, out);
     assert.equal(out.filter((o) => o.part === "window").length, 1);
     assert.equal(out.filter((o) => o.part === "cell").length, 4);
     const tree = out.find((o) => o.part === "tree");
@@ -168,17 +148,17 @@ test("shopDetailRects: name | stats on the top row, the price plate under the ri
 test("composeArrows: the stat-change token becomes an orange chevron, never raw text", () => {
     const runs = [{ text: "48", x: 50, y: 120 }, { text: "[arrow-right]", x: 70, y: 120 }, { text: "62", x: 90, y: 120 }];
     const used = new Set(), out = [];
-    composeArrows(runs, used, out);
+    renderArrows(runs, used, out);
     assert.equal(out.length, 1);
     assert.equal(out[0].kind, "chevron");
     assert.ok(used.has(runs[1]) && !used.has(runs[0]));
-    const page = composeWindowPage({ parts: [], runs });
+    const page = renderWindowPage({ parts: [], runs });
     assert.ok(!page.some((o) => o.text === "[arrow-right]"));
     assert.equal(page.filter((o) => o.kind === "chevron").length, 1);
 });
 
-test("composeWindowPage: the shop cursor frame is corner brackets in the cycle colour of its palette row", () => {
-    const out = composeWindowPage({ parts: [part({ part: "pickHl", layer: "over", x: 10, y: 150, w: 90, h: 73, row: 4 })], runs: [] });
+test("renderWindowPage: the shop cursor frame is corner brackets in the cycle colour of its palette row", () => {
+    const out = renderWindowPage({ parts: [part({ part: "pickHl", layer: "over", x: 10, y: 150, w: 90, h: 73, row: 4 })], runs: [] });
     const c = out.find((o) => o.kind === "corners");
     assert.equal(c.color, cyclePulse(4));
     assert.deepEqual([c.rect.x, c.rect.y, c.rect.w, c.rect.h], [10, 150, 90, 73]);
@@ -196,4 +176,34 @@ test("stripesGradient: one period is always 24 dp light + 48 dp dark, and a full
     }
     const period = 24 / Math.SQRT2;                     // native scroll that moves the field one 72 dp period along the 135 degree axis
     assert.equal(stripesGradient(5 + period, d), stripesGradient(5, d));
+});
+
+// ------------------------------------------------------------------------------------------------ the C2 picker (alloy)
+test("composePausePage: Concept B C2 picker card list - rounded cards, Safety Orange focused card + yellow orb, concentric portrait ring", () => {
+    const run = (text, x, y, o = {}) => ({ text, x, y, w: 40, kind: 1, ...o });
+    const cardRuns = (y, name) => [run(name, 50, y + 2), run("LV", 10, y + 11, { kind: 3 }), run("1", 30, y + 11, { right: 36 }),
+        run("HP", 10, y + 20, { kind: 3 }), run("80", 60, y + 20, { right: 70 }), run("80", 90, y + 20, { right: 100 }),
+        run("MP", 10, y + 29, { kind: 3 }), run("40", 60, y + 29, { right: 70 }), run("40", 90, y + 29, { right: 100 })];
+    const parts = [part({ part: "backdrop", x: 0, y: 0, w: 320, h: 240 }), part({ part: "header", x: 34, y: 13, w: 200, h: 22 }), part({ part: "footer", x: 0, y: 194, w: 320, h: 38 })];
+    for (const y of [17, 63, 109]) parts.push(part({ part: "card", x: 0, y, w: 160, h: 42 }), part({ part: "portrait", x: 156, y: y + 2, w: 42, h: 42 }));
+    parts.push(part({ part: "highlight", x: 0, y: 63, w: 160, h: 42, row: 0 }));
+    const runs = [run("Choose Digimon", 120, 13), run("Change formation", 80, 198), ...cardRuns(17, "Kotemon"), ...cardRuns(63, "Renamon"), ...cardRuns(109, "Patamon")];
+    const out = composePausePage({ parts, runs }, { word: "PARTY" });
+    const card = (i) => out.find((d) => d.key === `card${i}.plate`);
+    assert.deepEqual([0, 1, 2].map((i) => card(i).shape), ["card", "card", "card"], "Concept B rounded party cards");
+    assert.equal(card(1).edge, "var(--c-focus)");
+    assert.equal(card(1).nb, true, "the rounded card must not bleed to the screen edge");
+    assert.ok(Math.abs(card(1).rect.x - card(0).rect.x - (28 - 12) / 3) < 1e-9, "the focused card shifts 16 dp right of a plain one");
+    assert.deepEqual(out.filter((d) => /^card\d\.(orb|bracket)$/.test(d.key)).map((d) => d.key).sort(), ["card1.orb"]);
+    assert.equal(out.find((d) => d.key === "card1.name").color, "var(--c-gold)");
+    assert.equal(out.find((d) => d.key === "card0.name").color, null);
+    const win = out.find((d) => d.key === "card1.portrait");
+    assert.equal(win.kind, "icon", "concentric circular SVG portrait ring");
+    assert.match(win.svg, /#ff6a00/, "focused portrait ring turns Safety Orange");
+    assert.ok(Math.abs(win.rect.x + win.rect.w / 2 - (156 + 21)) < 1e-9 && Math.abs(win.rect.y + win.rect.h / 2 - (63 + 2 + 21)) < 1e-9, "the ring is centred on the game's portrait");
+    assert.match(out.find((d) => d.key === "card0.portrait").svg, /#00c8ff/, "plain portrait ring is electric cyan");
+    const hp = out.find((d) => d.key === "card0.hpbar"), mp = out.find((d) => d.key === "card0.mpbar");
+    assert.deepEqual([hp.segs, mp.segs], [10, undefined], "HP segmented, MP smooth");
+    assert.equal(out.some((d) => d.part === "wall"), false, "the picker has no wall");
+    assert.deepEqual([out.find((d) => d.key === "header.plate").shape, out.find((d) => d.key === "footer.plate").shape], ["sl", "band"]);
 });

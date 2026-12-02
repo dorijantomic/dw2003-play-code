@@ -62,9 +62,13 @@ export function createBookHost({ sfx = null, factories = {}, fx = () => (typeof 
             for (const act of input.advance(dt, held)) {
                 ticks++;
                 chain.tick();
-                if (!closing && chain.phase() === "open") {
+                // A press while the windows are still folding in is the book's, not the fade's: a menu must feel instant, so the
+                // page keys act on the opening frames too. The button that OPENED the book is not in `act` (input.reset blocks it
+                // until it is let go), so the confirm that chose the row never turns a page. `tick` still waits for the open state.
+                const phase = chain.phase();
+                if (!closing && (phase === "open" || phase === "opening")) {
                     if (book.act(act) === "back") { closing = true; sfx?.play?.("system01"); chain.close(); }
-                    book.tick?.();
+                    if (phase === "open") book.tick?.();
                 } else if (closing && chain.phase() === "shut") {
                     const down = [...held].some(isPadButton);
                     if (down && ++waited < RELEASE_WAIT_FRAMES) continue;

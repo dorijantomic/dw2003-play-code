@@ -4,9 +4,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { TAILS, tailGeometry, moreBox, bandRects, balloonBody, nameTab, composeTalk, composeShared, composePlaceCard, placeCardBars, pcColour, PLACE }
+import { composeTalk, composeShared, composePlaceCard, renderPlaceCardBars, pcColour, PLACE }
     from "../web/ui-c/message.js";
-import { composeWindowPage } from "../web/ui-c/pages.js";
+import { TAILS, tailGeometry, moreBox, bandRects, balloonBody } from "../web/ui-c/read-message.js";
+import { renderWindowPage } from "../web/ui-c/kit-window-page.js";
 import { balloonShape } from "../web/ui-c/parts.js";
 import { clipInset, NO_BLEED } from "../web/ui-c/layers.js";
 import { ID, N, MSG, balloonPart, moreArrow } from "../web/ui-c/base.js";
@@ -56,13 +57,9 @@ test("tails: clips 3/4 hang below, 5/6 above; the tip on the clip's tip side, th
     assert.equal(tailGeometry(9, { x: 0, y: 0, w: 1, h: 1 }, body), null);
 });
 
-test("balloon body = the two pieces' union less the 2 px drop line; the name tab dodges a top tail", () => {
+test("balloon body = the two pieces' union less the 2 px drop line", () => {
     const body = balloonBody([part("balloonCap", 137, 17, 111, 63), part("balloonCap", 248, 17, 13, 63), part("balloonTail", 0, 0, 5, 5)]);
     assert.deepEqual(body, { x: 137, y: 17, w: 122, h: 61 });
-    const left = nameTab(body, null, 36);
-    near(left.x, 137 + MSG.tabIn); near(left.y, 17 - MSG.tabUp); assert.equal(left.w, MSG.tabMinW);
-    const dodge = nameTab(body, { side: "top", b0: 140, b1: 160, tip: [145, 5] }, 36);
-    assert.ok(dodge.x > 180, `moved right: ${dodge.x}`);
 });
 
 // ------------------------------------------------------------------------------------------------ composeTalk
@@ -79,7 +76,7 @@ test("composeTalk balloon: one balloon part, name tab + name, typed body lines i
     assert.ok(body.every((d) => d.color === "var(--c-bln-ink)"), "body ink");
     near(body[0].rect.x, 150 + MSG.textIn);
     const [m] = byPart(out, "more");
-    assert.equal(m.fill, "var(--c-bln-more)");
+    assert.equal(m.fill, "var(--c-focus)");
     near(m.rect.x + m.rect.w / 2, 248 + 2.5); near(m.rect.y + m.rect.h / 2, 50 + 15);
     // typed: half a line is just that half (the run is the game's own revealed text)
     assert.deepEqual(texts(composeTalk({ parts, runs: [run("Hel", 150, 33)] })), ["Hel"]);
@@ -118,15 +115,15 @@ test("composeShared: the more marker and a band half become C on any screen that
 
 test("helpPage: the question window with no cursor is a message band; with a cursor it is still the Yes / No box", () => {
     const win = part("question", 0, 172, 320, 50, { layer: "over" });
-    const band = composeWindowPage({ parts: [win], runs: [run("Press the button", 18, 176), run("to use it.", 18, 190)] }, { messageWindow: true });
+    const band = renderWindowPage({ parts: [win], runs: [run("Press the button", 18, 176), run("to use it.", 18, 190)] }, { messageWindow: true });
     assert.equal(byPart(band, "msgBand").length, 1);
     assert.equal(byPart(band, "row").length, 0);
     assert.deepEqual(texts(band), ["Press the button", "to use it."]);
-    const yn = composeWindowPage({ parts: [win], runs: [run("Save?", 18, 176), run("Yes", 30, 190), run("No", 30, 204), run("[space2]", 18, 190)] }, { messageWindow: true });
+    const yn = renderWindowPage({ parts: [win], runs: [run("Save?", 18, 176), run("Yes", 30, 190), run("No", 30, 204), run("[space2]", 18, 190)] }, { messageWindow: true });
     assert.equal(byPart(yn, "msgBand").length, 0, "the cursor's hidden pose is still a cursor: no flicker to a band");
     // the field Yes / No opens with an empty window (no runs yet): without the owner's word it stays the question box, never a band flash
-    assert.equal(byPart(composeWindowPage({ parts: [win], runs: [] }), "msgBand").length, 0);
-    assert.equal(byPart(composeWindowPage({ parts: [win], runs: [] }, { messageWindow: true }), "msgBand").length, 1);
+    assert.equal(byPart(renderWindowPage({ parts: [win], runs: [] }), "msgBand").length, 0);
+    assert.equal(byPart(renderWindowPage({ parts: [win], runs: [] }, { messageWindow: true }), "msgBand").length, 1);
     assert.match(read("web/help-menu-translated.js"), /compose: composeHelp/);
 });
 
@@ -140,7 +137,7 @@ const CARD = [
 test("place card: bar colours -> C6b tokens, band shadowed, area plate chamfered, thin lines 8 dp kept inside their bar, orange tab", () => {
     assert.equal(pcColour([0, 0, 128]), "var(--c-pc-navy)");
     assert.equal(pcColour([1, 2, 3]), "rgb(1,2,3)");
-    const out = placeCardBars(CARD);
+    const out = renderPlaceCardBars(CARD);
     assert.equal(out.length, CARD.length + 1, "one part per quad + the tab, in the game's paint order");
     assert.equal(out[0].part, "pcBand"); assert.equal(out[0].shadow, 6);
     assert.deepEqual([out[1].part, out[1].shape], ["pcPlate", "ch"]);
@@ -154,11 +151,12 @@ test("place card: bar colours -> C6b tokens, band shadowed, area plate chamfered
     near(tab.rect.x + tab.rect.w / 2, 31.5); near(tab.rect.y, 66); near(tab.rect.h, 81 - 66);
 });
 
-test("place card names: upper = area 32 / 44 kept inside its plate, lower = place 44 / 58; typed text as the game reveals it", () => {
+test("place card names: upper = area 32 / 44 kept inside its plate, lower = place 44 / 58 Oxanium 800 italic; typed text as the game reveals it", () => {
     const out = composePlaceCard({ runs: [run("Kusanagi", 128, 26), run("Street Corner", 40, 68)] }, { quads: CARD });
-    const t = out.filter((d) => d.kind === "text");
+    const t = out.filter((d) => d.kind === "text" || d.kind === "type");
     assert.deepEqual(t.map((d) => [d.text, d.sizeDp ?? d.size]), [["Kusanagi", PLACE.areaDp], ["Street Corner", PLACE.placeDp]]);
     assert.ok(t[0].rect.x + t[0].rect.w <= 125 + 116, "area name inside its plate");
+    assert.equal(t[1].kind, "type", "the place name is the italic type word");
     // the quest card hands its names over (no runs)
     assert.deepEqual(composePlaceCard({ runs: [] }, { quads: [], names: [{ text: "Park", x: 128, y: 26 }] }).map((d) => d.text), ["Park"]);
 });

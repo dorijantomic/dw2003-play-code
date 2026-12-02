@@ -4,9 +4,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import {
-    C7, runSegments, keyCells, slotRects, lineArt, composeNameEntry, composeMemcard, composeNet, composeMapPage, composeEnd, composeLanguage,
-} from "../web/ui-c/fullpages.js";
+import { C7, composeNameEntry, composeMemcard, composeNet, composeMapPage, composeEnd, composeLanguage } from "../web/ui-c/fullpages.js";
+import { runSegments, keyCells, slotRects, lineArt } from "../web/ui-c/read-page.js";
 import { N, ID, FAMILY_C } from "../web/ui-c/base.js";
 import { claimFor, isPicturePack, STSTAT_DIR } from "../web/ui-c/claims.js";
 import { insetRect } from "../web/ui-c/capture.js";
@@ -111,21 +110,21 @@ test("lineArt: thin pieces merge along a row into rules; columns stay; mid-size 
     assert.deepEqual(art.boxes, [{ x: 8, y: 43, w: 120, h: 15 }], "the 48 x 32 pictures are skipped");
 });
 
-test("shapes: the C7 key (chamfer 8 top-left) and button (chamfer 14 top-left + bottom-right)", () => {
+test("shapes: Concept B C7 tactile rounded keycap and pill action button", () => {
     const key = plateShape("key", 38, 50, 1, 1, 2, "all");
-    assert.ok(key.outer.startsWith("polygon(8px 0"), key.outer);
+    assert.equal(key.outer, "inset(0px round 10px)", key.outer);
     const kb = plateShape("kb", 70, 17, 1, 1, 2);
-    assert.ok(/14px/.test(kb.outer) && kb.box, kb.outer);
+    assert.ok(kb.outer.startsWith("inset(0px round ") && kb.box, kb.outer);
 });
 
 // ------------------------------------------------------------------------------------------------ name entry
-test("name keyboard: one key per grid cell, letters by glyph x, the key cursor (39) = the orange key", () => {
+test("name keyboard: one key per grid cell, letters by glyph x, the key cursor (39) = the amber key", () => {
     const parts = [keyboard(), part("keyCursor", 47 + 14, 90 + 18, 16, 18), part("nameHdr", 24, 21, 272, 24)];
     const runs = [grun("ABCDE", 47, 91, 14), grun("FGHIJ", 47, 109, 14), grun("-~・?!", 203, 127, 14), run("Enter Name", 32, 26, { clut: 2 })];
     const out = composeNameEntry({ parts, runs }, { word: "NAME" });
     const keys = byPart(out, "key");
     assert.equal(keys.length, 85);
-    const on = keys.filter((k) => k.body === "var(--c-orange)");
+    const on = keys.filter((k) => k.body === "var(--c-focus-body)");
     assert.equal(on.length, 1);
     assert.equal(on[0].key, "kb0.key6.plate", "row 1 col 1 = G");
     const ch = (k) => out.find((d) => d.key === `kb0.key${k}.ch`)?.text;
@@ -150,24 +149,24 @@ test("name slots: each letter in the slot under its pen x; the slot cursor (40) 
     assert.deepEqual(on.map((d) => d.key), ["slot0.2.plate"]);
 });
 
-test("buttons: the game draws the cursor's button twice (two palette rows): that one is orange; arrows are C svgs", () => {
+test("buttons: the game draws the cursor's button twice (two palette rows): that one is amber; arrows are C svgs", () => {
     const btn = (id, x, row) => part("keyButton", x, 195, 18, 19, { id: row ? `${id}#${row}` : String(id), base: id });
     const parts = [btn(44, 203, 4), btn(45, 222, 4), btn(78, 246, 4), btn(44, 203, 0)];
     const out = composeNameEntry({ parts, runs: [run("[arrow-left]", 206, 198), run("[arrow-right]", 225, 198)] });
     const plates = byPart(out, "keyButton");
     assert.equal(plates.length, 3, "one plate per position");
-    assert.deepEqual(plates.filter((d) => d.edge === "var(--c-orange)").map((d) => d.key), ["btn@203,195"]);
+    assert.deepEqual(plates.filter((d) => d.edge === "var(--c-focus)").map((d) => d.key), ["btn@203,195"]);
     assert.equal(byPart(out, "keyArrow").length, 2);
     assert.ok(!out.some((d) => d.kind === "text" && /arrow/.test(d.text)), "no raw arrow token");
 });
 
-test("chooser: the row under the cursor frame (32) is orange with corners and the chevron; names are Russo labels", () => {
+test("chooser: the row under the cursor frame (32) is amber with corners and the orb; names are Oxanium labels", () => {
     const parts = [part("pickRow", 32, 53, 160, 42), part("pickRow", 32, 96, 160, 42), part("pickCursor", 28, 92, 162, 46)];
     const out = composeNameEntry({ parts, runs: [run("Kotemon", 75, 71), run("Renamon", 75, 114)] });
     const rows = byPart(out, "pickRow");
-    assert.deepEqual(rows.map((d) => d.edge), [FAMILY_C.edge, "var(--c-orange)"]);
+    assert.deepEqual(rows.map((d) => d.edge), [FAMILY_C.edge, "var(--c-focus)"]);
     assert.equal(byPart(out, "selection").length, 1);
-    assert.equal(out.filter((d) => d.kind === "chevron").length, 1);
+    assert.equal(out.filter((d) => d.kind === "orb").length, 1);
     assert.deepEqual(out.filter((d) => d.role === "label").map((d) => d.text), ["Kotemon", "Renamon"]);
 });
 
@@ -185,7 +184,7 @@ test("memory card: pipe under the panel, title tab, the prompt divider with the 
     assert.ok(out.some((d) => d.kind === "text" && d.text === "SAVE"));
     assert.equal(out.find((d) => d.text === "SAVING").role, "label");
     const lead = out.find((d) => d.key === "mc0.lead");
-    assert.ok(lead && lead.edge === "var(--c-orange)" && lead.rect.y === 89 + 99, "the orange lead sits on the first rule of the lower half");
+    assert.ok(lead && lead.edge === "var(--c-focus)" && lead.rect.y === 89 + 99, "the amber lead sits on the first rule of the lower half");
     assert.equal(out.filter((d) => d.part === "hintIcon").length, 2, "both button pieces get their badge");
     const back = out.find((d) => d.kind === "text" && d.text === "Back");
     assert.ok(back.rect.x > 20 + 6 * 15, "the second piece starts at its own pen x");
@@ -206,7 +205,7 @@ test("language: band under the column under the header; the cursor row is the am
     const order = out.map((d) => d.part).filter((p) => /^lang/.test(p));
     assert.deepEqual(order.slice(0, 3), ["langBand", "langColumn", "langHeader"]);
     const cur = out.find((d) => d.key === "lang0.on");
-    assert.deepEqual([cur.edge, cur.body, cur.rect.y], ["var(--c-orange)", FAMILY_C.slotOn, 85]);
+    assert.deepEqual([cur.edge, cur.body, cur.rect.y], ["var(--c-focus)", FAMILY_C.slotOn, 85]);
     assert.equal(byPart(out, "selection").length, 1);
 });
 

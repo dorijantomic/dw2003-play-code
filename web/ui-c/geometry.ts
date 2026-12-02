@@ -2,7 +2,7 @@
 // game's 320x240 space); this file turns them into whole page pixels. Lines and edges land on whole screen pixels (user decision):
 // the left and top edge use floor, the right and bottom edge use round, so two touching parts stay flush.
 
-import type { UiMatrix, UiRect } from "./types.js";
+import type { UiClaimedPart, UiMatrix, UiRect } from "./types.js";
 
 /** A drawn quad as the renderer reports it: the flat colour it fills (0..255) and whether it was semi-transparent. */
 interface Quad {
@@ -14,7 +14,7 @@ interface Quad {
     semiTransparent?: boolean;
 }
 /** The page px of the native box: page px per native px and the page px of native (0,0), with the y scale when it differs. */
-interface Placement {
+export interface Placement {
     s: number;
     sy?: number;
     ox: number;
@@ -46,6 +46,11 @@ export const IDENTITY = Object.freeze({ a: 1, d: 1, e: 0, f: 0 });
 /** A native rect through a relative transform (the fold / slide / zoom the renderer applies about a pivot). */
 export function applyRel(r: UiRect, rel: UiMatrix): UiRect {
     return { x: r.x * rel.a + rel.e!, y: r.y * rel.d + rel.f!, w: r.w * rel.a, h: r.h * rel.d };
+}
+
+/** A claimed clip's native rect after its `rel`: the clip's pixel bounds at the game's draw position, through the call's matrix. */
+export function anchor(part: UiClaimedPart): UiRect {
+    return applyRel({ x: part.x + (part.bx ?? 0), y: part.y + (part.by ?? 0), w: part.w ?? 0, h: part.h ?? 0 }, part.rel);
 }
 
 /** Does the native rect touch the left / right edge of the 320 box (then it bleeds). */

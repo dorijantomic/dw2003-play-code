@@ -1,11 +1,12 @@
-// Look C battle "dock" look, step 3 (web/ui-c/base.js dockArc / dockPart, parts.js fillDock, battlehud.js composeBattle, dock.css, ring.css pulse):
-// the six command words on a fixed curve (derived from the ring's radius) around the ring, the focused one in the dock beside it. Pure: numbers in, descriptors out. No browser.
+// Look C battle command wheel (web/ui-c/base.js dockPart / designUnit, hudparts.js fillDock + the wheel maths, battlehud.js composeBattle + dockLayout, dock.css):
+// the game's commands as blades on a curved rail (the mock's CommandArcMenu numbers), the focused one amber at the middle, the lists as the mock's TECH blade over
+// its strip / stacked blades. Pure: numbers in, descriptors out. No browser.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { composeBattle, dockLayout } from "../web/ui-c/battlehud.js";
-import { dockArc, dockPart, DOCK_WORD, ringPart, ID } from "../web/ui-c/base.js";
-import { DOCK_SHAPE } from "../web/ui-c/parts.js";
+import { dockPart, DESIGN, designUnit, ringPart, ID } from "../web/ui-c/base.js";
+import { WHEEL, wheelOffset, bladePose } from "../web/ui-c/hudparts.js";
 import { NO_BLEED } from "../web/ui-c/layers.js";
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
@@ -16,69 +17,58 @@ const cmd = (i) => part("cmdRow", 16, 109 + 19 * i, 100, 19, { by: -3, base: 34 
 const data = { part: "battleData", x: 0, y: 0, w: 0, h: 0, rel: ID, name: "Kotemon", level: 12, hp: 640, maxHp: 999, mp: 420, maxMp: 999, gauge: 500, maxGauge: 1000, others: [] };
 const stages = { wide: { x0: -53.3, x1: 373.3, y0: 0, y1: 240 }, fourThree: { x0: 0, x1: 320, y0: 0, y1: 240 }, tall: { x0: 0, x1: 320, y0: -164, y1: 405 } };
 const LABELS = ["Fight", "Tech", "DV", "Tag", "Item", "Run"];
-const hubOf = (S) => { const m = dockLayout(S).main; return { cx: m.cx, cy: m.cy, R: m.R }; };
 
-test("dock maths: every slot, the dock point and the arc are derived from the ring's radius plus the spacing tokens (no hand-placed numbers)", () => {
-    const hub = { cx: 14.6667, cy: 170, R: 36 }, a = dockArc(hub, stages.wide), D = DOCK_WORD;
-    const dockA = D.dockAngle * Math.PI / 180, dockR = hub.R * 3 + D.dockGapDp;
-    near(a.dock.x, hub.cx + dockR * Math.cos(dockA) / 3); near(a.dock.y, hub.cy + dockR * Math.sin(dockA) / 3);
-    near(a.dockR, dockR); near(a.k * 330, a.arcR);
-    a.words.forEach((w, i) => { assert.ok(w.x >= hub.cx + (hub.R * 3 + D.clearDp) / 3 - 1e-9, "right of the ring plus the clear gap"); if (i) near(a.words[i].y - a.words[i - 1].y > 0 ? 1 : 0, 1); });
-    assert.equal(a.words.length, 6);
-    assert.deepEqual([DOCK_SHAPE.size, DOCK_SHAPE.line, DOCK_SHAPE.scale, DOCK_SHAPE.listSize, DOCK_SHAPE.listLine], [D.sizeDp, D.lineDp, D.scale, D.listSizeDp, D.listLineDp], "parts.js mirrors base.js");
+test("wheel maths: the focused blade is at offset 0, the rest wrap to -3 .. 3 around it (the mock's rule); six commands are all shown", () => {
+    assert.deepEqual(LABELS.map((_, i) => wheelOffset(i, 0, 6)), [0, 1, 2, 3, -2, -1]);
+    assert.deepEqual(LABELS.map((_, i) => wheelOffset(i, 1, 6)), [-1, 0, 1, 2, 3, -2]);
+    assert.deepEqual(LABELS.map((_, i) => wheelOffset(i, 4, 6)), [2, -3, -2, -1, 0, 1]);
+    for (let on = 0; on < 6; on++) for (let i = 0; i < 6; i++) { const w = wheelOffset(i, on, 6); assert.ok(w !== null && Math.abs(w) <= 3, `on ${on} blade ${i}`); }
+    assert.equal(wheelOffset(0, 4, 8), null, "a longer wheel hides what is more than 3 away");
 });
 
-test("one-number change: the ring scaled by 0.8 and 1.2 (commands and lists of 1..6 rows) keeps every slot clear of the ring, of the docked word and of the other rows", () => {
-    for (const f of [0.8, 1, 1.2]) for (const list of [false, true]) for (let n = 1; n <= 6; n++) {
-        const hub = { cx: 50, cy: 160, R: 36 * f }, a = dockArc(hub, { x0: 0, x1: 400, y0: 0, y1: 400 }, n, list);
-        const line = (list ? DOCK_WORD.listLineDp : DOCK_WORD.lineDp) / 3, sc = list ? DOCK_WORD.listScale : DOCK_WORD.scale, tag = `f${f} ${list ? "list" : "cmd"} n${n}`;
-        a.words.forEach((w, i) => {
-            const h = line / 2, nx = Math.max(w.x, Math.min(hub.cx, w.x + 1e6)), ny = Math.max(w.y - h, Math.min(hub.cy, w.y + h));
-            assert.ok(Math.hypot(nx - hub.cx, ny - hub.cy) > hub.R * 0.98, `${tag} slot ${i} clears the ring`);
-            assert.ok(Math.abs(w.y - a.dock.y) >= line * sc / 2 + line / 2 - 1e-9, `${tag} slot ${i} clears the docked word`);
-            if (i) assert.ok(w.y - a.words[i - 1].y >= line - 1e-9, `${tag} rows ${i - 1}, ${i} do not overlap`);
-        });
-        assert.ok(a.arcR >= hub.R * 3 + DOCK_WORD.arcGapDp - 1e-9 && a.dockR > hub.R * 3, `${tag} arc and dock lie outside the ring`);
+test("blade pose: Concept B clean stacked editorial ribbons (focused ribbon protrudes left, high opacity, clean depth ordering)", () => {
+    const d = 1.25, sel = bladePose(0, d);
+    assert.equal(sel.transform, `translate3d(${+(148 * d).toFixed(2)}px, ${+((WHEEL.cy - 28) * d).toFixed(2)}px, ${+(24 * d).toFixed(2)}px) scale(1)`);
+    assert.equal(sel.opacity, "1");
+    for (const w of [-3, -2, -1, 1, 2, 3]) {
+        const p = bladePose(w, 1), ab = Math.abs(w);
+        assert.equal(p.transform, `translate3d(164px, ${WHEEL.cy + w * 46 - 19}px, ${8 - ab * 4}px) scale(0.94)`, `${w}: ${p.transform}`);
+        near(Number(p.opacity), Math.max(0.86, 0.98 - ab * 0.04));
     }
-    const small = dockArc({ cx: 50, cy: 160, R: 36 * 0.8 }, null, 6), big = dockArc({ cx: 50, cy: 160, R: 36 * 1.2 }, null, 6);
-    assert.ok(big.dock.x > small.dock.x && big.arcR >= small.arcR, "a bigger ring pushes the dock and the arc out");
+    assert.ok(bladePose(0, 1).z > bladePose(1, 1).z && bladePose(1, 1).z > bladePose(2, 1).z, "the focused blade is in front");
 });
 
-test("dock slots do not move with the focus: the slot numbers do not depend on `on`, only the class does (JSON differs in `on` alone)", () => {
-    const hub = hubOf(stages.wide);
-    const a = dockPart("d", stages.wide, hub, LABELS, 0), b = dockPart("d", stages.wide, hub, LABELS, 4);
-    assert.deepEqual(a.words, b.words); assert.deepEqual(a.dock, b.dock); assert.deepEqual(a.hub, b.hub);
-    const { on: _a, ...ra } = a, { on: _b, ...rb } = b;
-    assert.deepEqual(ra, rb);
-    assert.equal(a.on, 0); assert.equal(b.on, 4);
-    assert.ok(NO_BLEED.has("dock"));
-});
-
-test("dock fit: 16:9, 4:3 and tall stages keep every word (at the slot and, scaled, in the dock) inside the stage and off the ring; slots never touch each other or the dock", () => {
+test("wheel part: the words in row order, the focus index, the wheel box and the design unit; slots do not depend on the focus (JSON differs in `on` alone)", () => {
     for (const [name, S] of Object.entries(stages)) {
-        const hub = hubOf(S), a = dockArc(hub, S), ringR = hub.R * 0.98;
-        a.words.forEach((w, i) => {
-            assert.ok(w.maxDp > 60, `${name} slot ${i} has width to fit (${w.maxDp})`);
-            assert.ok(w.x + w.maxDp / 3 <= S.x1, `${name} slot ${i} stays inside the stage at full width`);
-            assert.ok(a.dock.x + w.maxDp * DOCK_WORD.scale / 3 <= S.x1 + 1e-9, `${name} the dock keeps word ${i} inside`);
-            const h = DOCK_WORD.lineDp / 3 / 2, nx = Math.max(w.x, Math.min(hub.cx, w.x + 1e6)), ny = Math.max(w.y - h, Math.min(hub.cy, w.y + h));
-            assert.ok(Math.hypot(nx - hub.cx, ny - hub.cy) > ringR, `${name} slot ${i} is off the ring`);
-            assert.ok(w.y - h >= S.y0 && w.y + h <= S.y1, `${name} slot ${i} inside in y`);
-        });
-        const dh = DOCK_WORD.lineDp * DOCK_WORD.scale / 3 / 2;
-        assert.ok(Math.hypot(a.dock.x - hub.cx, Math.max(0, Math.abs(a.dock.y - hub.cy) - dh)) > ringR, `${name} dock is off the ring`);
-        for (const w of a.words) assert.ok(Math.abs(w.y - a.dock.y) > dh + DOCK_WORD.lineDp / 6 - 1e-9, `${name} slot rows clear the docked word`);
-        for (let i = 1; i < a.words.length; i++) assert.ok(a.words[i].y - a.words[i - 1].y >= DOCK_WORD.lineDp / 3 - 1e-9, `${name} rows ${i - 1}, ${i} do not overlap`);
+        const L = dockLayout(S), a = dockPart("d", S, L.nav, LABELS, 0), b = dockPart("d", S, L.nav, LABELS, 4);
+        assert.deepEqual(a.words.map((w) => w.t), LABELS); assert.deepEqual(a.nav, { x: L.nav.x, y: L.nav.y }); near(a.n, designUnit(S));
+        const { on: _a, ...ra } = a, { on: _b, ...rb } = b;
+        assert.deepEqual(ra, rb, name); assert.equal(a.on, 0); assert.equal(b.on, 4);
+        assert.deepEqual(a.rect, { x: S.x0, y: S.y0, w: S.x1 - S.x0, h: S.y1 - S.y0 });
     }
+    assert.ok(NO_BLEED.has("dock"));
+    assert.equal(dockPart("d", stages.wide, dockLayout(stages.wide).nav, LABELS, 0, { dvPct: 48 }).dvPct, 48);
 });
 
-test("composeBattle: with the ring the six commands are ONE dock part in row order (any draw order), focus = the marker's row; the old plates stay without a ring", () => {
+test("wheel layout: the wheel's 580 x 360 box lies on the stage on every stage and clears the top; the focused blade starts right of the main dial", () => {
+    for (const [name, S] of Object.entries(stages)) {
+        const L = dockLayout(S), n = L.n, right = L.nav.x + WHEEL.w * n, bottom = L.nav.y + WHEEL.h * n;
+        assert.ok(L.nav.x >= S.x0 && L.nav.y >= S.y0, `${name}: wheel starts on the stage`);
+        assert.ok(bottom <= S.y1 + 1e-9, `${name}: wheel ends above the stage bottom (${bottom} <= ${S.y1})`);
+        assert.ok(right <= S.x1 + 1e-9, `${name}: wheel ends left of the stage right (${right} <= ${S.x1})`);
+        const fightLeft = L.nav.x + (WHEEL.cx + WHEEL.radius - 74) * n;
+        assert.ok(fightLeft > L.main.x + L.main.w - 5 * n, `${name}: the focused blade starts at the main dial's right edge or beyond`);
+    }
+    near(designUnit(stages.wide), 240 / DESIGN.h);
+});
+
+test("composeBattle: with the ring the six commands are ONE dock part in row order (any draw order), focus = the marker's row, DV carries the gauge; the old plates stay without a ring", () => {
     const runs = LABELS.map((t, i) => run(t, 36, 109 + 19 * i));
     const parts = [5, 4, 3, 2, 1, 0].map(cmd);                       // drawn bottom to top: slot i is still the i-th row from the top
     const out = composeBattle({ parts: [...parts, part("focus", 17, 129, 12, 12), data], runs, stage: stages.wide });
     const d = out.filter((x) => x.part === "dock");
     assert.equal(d.length, 1);
-    assert.deepEqual(d[0].words.map((w) => w.t), LABELS); assert.equal(d[0].on, 1);
+    assert.deepEqual(d[0].words.map((w) => w.t), LABELS); assert.equal(d[0].on, 1); assert.equal(d[0].dvPct, 50, "the DV gauge is 500 of 1000");
     assert.equal(out.filter((x) => x.part === "cmdRow").length, 0, "no plate rows");
     assert.equal(out.filter((x) => x.kind === "text" && LABELS.includes(x.text)).length, 0, "the words are the dock's, not text runs");
     const ring = out.find((x) => x.part === "ring" && x.variant === "main");
@@ -90,14 +80,31 @@ test("composeBattle: with the ring the six commands are ONE dock part in row ord
     assert.equal(ringPart("r", { x: 0, y: 0, w: 120, h: 120 }, "main", data).menu, false);
 });
 
-test("dock css + wiring: focus move = transition + a 160 ms kick (a/b alternate, removed on animationend); the arc turns and breathes on the compositor; confirm = ring pulse when the menu closes; animations always run, the OS reduced-motion setting is ignored", () => {
-    const css = read("web/ui-c/dock.css"), ring = read("web/ui-c/ring.css"), parts = read("web/ui-c/parts.js"), hud = read("web/ui-c/battlehud.js");
-    assert.match(css, /\.dk-spin \{[^}]*animation: uic-dk-turn/); assert.match(css, /\.dk-gd \{ animation: uic-dk-breath/);
-    for (const n of ["uic-dk-flash-a", "uic-dk-flash-b", "uic-dk-pop-a", "uic-dk-pop-b"]) assert.match(css, new RegExp(`@keyframes ${n}`));
-    assert.match(css, /\.dk-w \{[^}]*transition: transform/); assert.match(css, /\.dk-w\.on \{ transform: translate\(var\(--tx\), var\(--ty\)\) scale\(var\(--sc\)\)/);
-    assert.doesNotMatch(css + ring, /prefers-reduced-motion/); assert.doesNotMatch(parts, /prefers-reduced-motion|calmMotion/);
+test("composeBattle: a technique list is the dock in list mode with the row's element, its cost and its place in the whole list (the counter)", () => {
+    const techs = ["Hot Head", "Spitfire", "Claw", "Flame", "Slash"].map((name, i) => ({ name, element: ["fire", "wind", "ice", "thunder", "dark"][i], cost: 10 * (i + 1) }));
+    const win = part("listWin", 20, 100, 150, 100, { layers: [0, 1, 2].map((i) => ({ x: 4, y: 8 + 14 * i, w: 12, h: 12 })).concat([{ x: 4, y: 3, w: 130, h: 1 }]) });
+    const runs = [run("Hot Head", 40, 108), run("Spitfire", 40, 122), run("Claw", 40, 136)];
+    const d = { ...data, st: 3, techs, techTop: 1, mp: 420, free: false };
+    const out = composeBattle({ parts: [win, part("focus", 22, 124, 12, 12), d], runs, stage: stages.wide });
+    const dock = out.find((x) => x.part === "dock");
+    assert.ok(dock && dock.list, "list mode"); assert.equal(dock.title, "TECH");
+    assert.equal(dock.on, 1); assert.equal(dock.idx, 2, "the row is the 3rd of the whole list (techTop 1 + row 1); the rows start at the list top"); assert.equal(dock.total, 5);
+    assert.deepEqual(dock.words.map((w) => [w.t, w.chip, w.el, w.r]), [["Spitfire", "WIND", "wind", "20"], ["Claw", "ICE", "ice", "30"], ["Flame", "THUNDER", "thunder", "40"]]);
+});
+
+test("dock css + wiring: Concept B smooth blade transition (200 ms), clean editorial ribbons, yellow triangle cursor, reduced-motion honored", () => {
+    const css = read("web/ui-c/dock.css"), ring = read("web/ui-c/ring.css"), parts = read("web/ui-c/parts.js"), hud = read("web/ui-c/battlehud.js"), dial = read("web/ui-c/hudparts.js");
+    assert.match(css, /\.dk-b \{[^}]*transition: transform \.2s ease-out, opacity \.2s ease-out/);
+    assert.match(css, /\.dk-b\.on \{ min-width: calc\(228 \* var\(--dk\)\)/); assert.match(css, /\.dk-b \{[^}]*min-width: calc\(144 \* var\(--dk\)\)/);
+    assert.match(css, /\.dk-b\.on \.dk-t \{ font-size: max\(8px, calc\(30 \* var\(--dk\)\)\)/); assert.match(css, /\.dk-t \{ font-size: max\(8px, calc\(19 \* var\(--dk\)\)\)/);
+    assert.match(dial, /perspective:\$\{WHEEL\.perspective \* d\}px/); assert.match(dial, /addEventListener\(\"pointermove\"/);
+    assert.deepEqual([WHEEL.perspective, ...WHEEL.tilt, WHEEL.radius, WHEEL.step], [780, 14, 7, 232, 16.5]);
+    assert.match(dial, /fill="#ffe000"/, "Concept B sunflower-yellow triangle cursor");
+    // C9 5: the system's reduced-motion setting is honoured — one media query per file
+    for (const sheet of [css, ring]) assert.match(sheet, /@media \(prefers-reduced-motion: reduce\) \{/);
+    assert.match(css.slice(css.indexOf("@media (prefers-reduced-motion")), /transition: none/);
     assert.match(ring, /uic-ring-pulse-a/); assert.match(ring, /data-pulse="a"\] \.uic-ring-pulse \{ animation: uic-ring-pulse-a/);
-    assert.match(parts, /function fillDock/); assert.match(parts, /animationend/); assert.match(parts, /uicMenu === "1" && !desc\.menu/);
+    assert.match(parts, /fillDock\(root, desc\s*, g\)/); assert.match(dial, /export function fillDock/); assert.match(dial, /uicMenu === "1" && !desc\.menu/);
     assert.match(read("web/ui-c/ui-c.css"), /dock\.css/);
-    assert.ok(!/requestAnimationFrame|setInterval/.test(css + hud), "no per-frame JS in the look");
+    assert.ok(!/requestAnimationFrame|setInterval/.test(css + hud + dial), "no per-frame JS in the look");
 });

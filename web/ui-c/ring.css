@@ -1,38 +1,72 @@
-/* The living HP / MP / DV ring of the battle HUD (parts.js fillRing). The tick layers spin by CSS alone (own elements, compositor); the DV arc
-   pulses by opacity on its own element when full. No per-frame JS; reduced motion stops both. */
+/* Concept B party ring HUD (hudparts.js fillRing): luminous concentric electric-cyan & pure-white digital ring with crisp emerald HP,
+   electric-cyan MP, and fiery orange-gold DV arcs around a clean pure-white center core. Zero dark metal watch-dial grime. */
+#ui-c-root .uic-ring { --hp0: #44f29c; --hp1: #10d878; --hp2: #0cc46b; pointer-events: none; }
+#ui-c-root .uic-ring[data-hp-state="mid"] { --hp0: #ffd000; --hp1: #ff8c00; --hp2: #ff6a00; }
+#ui-c-root .uic-ring[data-hp-state="low"] { --hp0: #ff7597; --hp1: #ff3b6b; --hp2: #e11d48; }
 #ui-c-root .uic-ring > * { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
 #ui-c-root .uic-ring svg { display: block; width: 100%; height: 100%; overflow: visible; }
-#ui-c-root .uic-ring .tk { stroke: var(--c-ring-tk); }
-#ui-c-root .uic-ring .tk2 { stroke: var(--c-ring-tk2); }
-#ui-c-root .uic-ring .scan { stroke: var(--c-cyan); }
-#ui-c-root .uic-ring .trk { stroke: var(--c-ring-trk); }
-#ui-c-root .uic-ring .dvt { stroke: var(--c-ring-dvt); }
-#ui-c-root .uic-ring .disc { stroke: none; }
-#ui-c-root .uic-ring .dv { stroke: var(--c-cyan); transition: stroke-dasharray .6s ease; }
-#ui-c-root .uic-ring .mp { transition: stroke-dasharray .5s ease; }
-#ui-c-root .uic-ring-mini .hp { transition: stroke-dasharray .5s ease; }
-#ui-c-root .uic-ring-base { filter: drop-shadow(0 0 6px rgba(56, 208, 255, .3)); }
-#ui-c-root .uic-ring-spin { will-change: transform; animation: uic-ring-spin 90s linear infinite; }
-#ui-c-root .uic-ring-spin.rev { animation-duration: 140s; animation-direction: reverse; }
-#ui-c-root .uic-ring.full .dv { stroke: var(--c-gold); }
-#ui-c-root .uic-ring.full .uic-ring-dv { filter: drop-shadow(0 0 7px var(--c-gold)); animation: uic-ring-pulse 1.3s ease-in-out infinite; }
+#ui-c-root .uic-ring > svg.uic-ring-struts { width: auto; height: auto; }
+
+/* Soft cool-cobalt elevation shadow, luminous electric-cyan/white ring wall, pure-white core bowl */
+#ui-c-root .uic-ring .rg-sh { left: calc(4 * var(--rk)); top: calc(4 * var(--rk)); width: calc(100% - 8 * var(--rk)); height: calc(100% - 8 * var(--rk)); border-radius: 50%; background: rgba(13, 43, 122, .16);
+    transform: translate(0, calc(10 * var(--rk))); box-shadow: 0 calc(12 * var(--rk)) calc(28 * var(--rk)) rgba(13, 43, 122, .26), 0 0 calc(20 * var(--rk)) rgba(0, 200, 255, .24); }
+#ui-c-root .uic-ring-mini .rg-sh { transform: translate(0, calc(6 * var(--rk))); box-shadow: 0 calc(8 * var(--rk)) calc(18 * var(--rk)) rgba(13, 43, 122, .24); }
+#ui-c-root .uic-ring .rg-wall { box-sizing: border-box; border-radius: 50%; border: max(2px, calc(2.5 * var(--rk))) solid #00c8ff;
+    background: linear-gradient(145deg, #ffffff 0%, #eaf5ff 100%);
+    box-shadow: 0 calc(4 * var(--rk)) 0 rgba(13, 43, 122, .14), 0 calc(8 * var(--rk)) calc(18 * var(--rk)) rgba(13, 43, 122, .22); }
+#ui-c-root .uic-ring-mini .rg-wall { box-shadow: 0 calc(3 * var(--rk)) 0 rgba(13, 43, 122, .14), 0 calc(6 * var(--rk)) calc(12 * var(--rk)) rgba(13, 43, 122, .2); }
+#ui-c-root .uic-ring .rg-bowl { left: calc(4 * var(--rk)); top: calc(4 * var(--rk)); width: calc(100% - 8 * var(--rk)); height: calc(100% - 8 * var(--rk)); border-radius: 50%;
+    background: radial-gradient(circle at 38% 32%, #ffffff 0%, #f3f8ff 65%, #e2f1ff 100%);
+    box-shadow: inset 0 0 0 calc(2 * var(--rk)) rgba(0, 200, 255, .35); }
+
+/* Arcs: crisp cobalt tracks and bright flat-to-luminous fills */
+#ui-c-root .uic-ring .groove { stroke: rgba(13, 43, 122, .12); }
+#ui-c-root .uic-ring .sf { stroke-linecap: round; }
+#ui-c-root .uic-ring .hps, #ui-c-root .uic-ring .mps { stroke: rgba(13, 43, 122, .18); }
+#ui-c-root .uic-ring .hp.sp { stroke: rgba(255, 255, 255, .65); pointer-events: none; }
+#ui-c-root .uic-ring .mp.sp { stroke: rgba(255, 255, 255, .65); pointer-events: none; }
+#ui-c-root .uic-ring .dvt { stroke: rgba(255, 106, 0, .2); }
+#ui-c-root .uic-ring .tip { transition: opacity .3s; }
+#ui-c-root .uic-ring .sf { transition: stroke-dasharray .45s cubic-bezier(.16, 1, .3, 1); }
+#ui-c-root .uic-ring .mpx { stroke: #ff6a00; opacity: 0; }
+#ui-c-root .uic-ring.prev .mpx { opacity: .9; }
+#ui-c-root .uic-ring-spin { will-change: transform; animation: uic-ring-spin 48s linear infinite; }
+#ui-c-root .uic-ring.full .uic-ring-dv { filter: drop-shadow(0 0 calc(7 * var(--rk)) #ff6a00); animation: uic-ring-pulse 1.3s ease-in-out infinite; }
 #ui-c-root .uic-ring.down { opacity: .55; }
-#ui-c-root .uic-ring-pulse { box-sizing: border-box; border: 2px solid var(--c-cyan); border-radius: 50%; opacity: 0; box-shadow: 0 0 16px var(--c-cyan), inset 0 0 14px rgba(56, 208, 255, .5); pointer-events: none; }
+#ui-c-root .uic-ring-pulse { box-sizing: border-box; border: 2.5px solid #ff6a00; border-radius: 50%; opacity: 0; box-shadow: 0 0 16px rgba(255, 106, 0, .55); pointer-events: none; }
 #ui-c-root .uic-ring[data-pulse="a"] .uic-ring-pulse { animation: uic-ring-pulse-a .5s ease-out; }
 #ui-c-root .uic-ring[data-pulse="b"] .uic-ring-pulse { animation: uic-ring-pulse-b .5s ease-out; }
 @keyframes uic-ring-pulse-a { 0% { transform: scale(.92); opacity: .95; } 100% { transform: scale(1.75); opacity: 0; } }
 @keyframes uic-ring-pulse-b { 0% { transform: scale(.92); opacity: .95; } 100% { transform: scale(1.75); opacity: 0; } }
 @keyframes uic-ring-spin { to { transform: rotate(360deg); } }
 @keyframes uic-ring-pulse { 50% { opacity: .55; } }
-/* the MP a technique would spend: the arc shows what is left, the part that would go glows hot (own arc under the MP arc) */
-#ui-c-root .uic-ring .mpx { stroke: var(--c-hot-ink); opacity: 0; }
-#ui-c-root .uic-ring.prev .mpx { opacity: .9; filter: drop-shadow(0 0 5px var(--c-hot)); }
-#ui-c-root .uic-ring.act { filter: drop-shadow(0 0 7px rgba(56, 208, 255, .55)); }
-/* a hit on the ring: one short shake of the whole ring */
+#ui-c-root .uic-ring.act .rg-wall { border-color: #ff6a00; box-shadow: 0 calc(4 * var(--rk)) 0 rgba(255, 106, 0, .25), 0 0 calc(16 * var(--rk)) rgba(255, 106, 0, .4); }
 #ui-c-root .uic-ring[data-hurt="a"] { animation: uic-ring-hurt-a .42s ease-out; }
-@keyframes uic-ring-hurt-a { 0%, 100% { transform: none; } 12% { transform: translate(-4px, 2px); } 28% { transform: translate(4px, -2px); } 46% { transform: translate(-3px, 1px); } 64% { transform: translate(2px, -1px); } 82% { transform: translate(-1px, 0); } }
-/* HP colour like the enemy bar: green from 50 %, yellow below 50 %, red below 25 % (the gradient stops read these tokens); red breathes softly */
-#ui-c-root .uic-ring[data-hp-state="mid"] { --c-hp-a: var(--c-foe-mid-a); --c-hp-b: var(--c-foe-mid-b); }
-#ui-c-root .uic-ring[data-hp-state="low"] { --c-hp-a: var(--c-foe-low-a); --c-hp-b: var(--c-foe-low-b); }
-#ui-c-root .uic-ring[data-hp-state="low"] .hp { animation: uic-hp-low 1.2s ease-in-out infinite; }
+@keyframes uic-ring-hurt-a { 0%, 100% { translate: none; } 12% { translate: -4px 2px; } 28% { translate: 4px -2px; } 46% { translate: -3px 1px; } 64% { translate: 2px -1px; } 82% { translate: -1px 0; } }
+#ui-c-root .uic-ring[data-hp-state="low"] .hp:not(.sp) { animation: uic-hp-low 1.2s ease-in-out infinite; }
 @keyframes uic-hp-low { 50% { opacity: .55; } }
+
+#ui-c-root .uic-ring > .rg-wall,
+#ui-c-root .uic-ring > .rg-bowl,
+#ui-c-root .uic-ring > svg:not(.uic-ring-struts) {
+    animation: uic-ring-enter 360ms cubic-bezier(.22, 1.18, .36, 1) both;
+}
+#ui-c-root .uic-ring-mini > .rg-wall,
+#ui-c-root .uic-ring-mini > .rg-bowl,
+#ui-c-root .uic-ring-mini > svg {
+    animation-delay: 65ms;
+}
+@keyframes uic-ring-enter {
+    from { opacity: 0; transform: scale(.74); }
+    to   { opacity: 1; transform: none; }
+}
+
+/* Clean flat editorial dial plane (no dark 3D watch tilt or heavy background smudge over sunlit 3D arena) */
+#ui-c-root .uic-dial { transform: none; transition: transform 220ms cubic-bezier(.16, 1, .3, 1); }
+
+/* Keep sunlit 3D battle field crisp and clear with zero muddy vignette behind the HUD */
+#ui-c-root .uic-glow-stage { pointer-events: none; background: transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+    #ui-c-root .uic-ring-spin { animation: none; }
+}

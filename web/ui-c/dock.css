@@ -1,59 +1,110 @@
-/* The battle command dock (parts.js fillDock, base.dockPart): six words each at a fixed slot on an arc around the ring, the focused word slid
-   into the dock beside the ring (CSS transition, triggered by the focus class), a faint outline ghost on its slot, a pointer bead on the ring.
-   The arc animates by CSS alone on the compositor (slow tick turn, glow breath, opacity); a focus move plays one 160 ms kick (data-kick a / b
-   alternate so the same animation restarts), removed on animationend. Reduced motion: no animation, no transition, instant moves. */
+/* Concept B battle command wheel & pickers (hudparts.js fillDock): crisp floating pure-white slanted editorial blades on a subtle
+   cyan arc, the focused blade snapping to solid Digimon Safety Orange with pure-white bold italic text; zero dark obsidian boxes.
+   --dk = page px per design px (1440 x 900). */
 #ui-c-root .uic-dock { pointer-events: none; }
-#ui-c-root .uic-dock > * { position: absolute; }
-#ui-c-root .uic-dock .dk-gd { -webkit-mask-image: conic-gradient(from 0deg, #0000 0deg, #000 16deg, #000 108deg, #0000 126deg, #0000 360deg); mask-image: conic-gradient(from 0deg, #0000 0deg, #000 16deg, #000 108deg, #0000 126deg, #0000 360deg); }
-#ui-c-root .uic-dock .dk-gd { animation: uic-dk-breath 4.5s ease-in-out infinite; }
-#ui-c-root .uic-dock .dk-dkarc { animation: uic-dk-breath 3.2s ease-in-out infinite; }
-#ui-c-root .uic-dock svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; overflow: visible; }
-#ui-c-root .uic-dock .dk-spin { position: absolute; left: 0; top: 0; width: 100%; height: 100%; will-change: transform; animation: uic-dk-turn 140s linear infinite; }
-#ui-c-root .uic-dock .dk-line { stroke: rgba(110, 210, 255, .4); }
-#ui-c-root .uic-dock .dk-ticks { stroke: rgba(150, 220, 255, .5); }
-#ui-c-root .uic-dock .dk-major { stroke: rgba(190, 240, 255, .8); }
-#ui-c-root .uic-dock .dk-dkline { stroke: rgba(255, 178, 30, .5); filter: drop-shadow(0 0 4px rgba(255, 178, 30, .5)); }
-#ui-c-root .uic-dock .dk-flash { stroke: #bff0ff; opacity: 0; filter: drop-shadow(0 0 6px var(--c-cyan)); }
-#ui-c-root .uic-dock[data-kick="a"] .dk-flash { animation: uic-dk-flash-a .16s ease-out; }
-#ui-c-root .uic-dock[data-kick="b"] .dk-flash { animation: uic-dk-flash-b .16s ease-out; }
-#ui-c-root .uic-dock .dk-ptr { height: calc(2 * var(--dk)); margin-top: calc(-1 * var(--dk)); transform-origin: 0 50%; transform: rotate(-10deg); opacity: 0; transition: opacity .25s;
-    background: linear-gradient(90deg, transparent 0, transparent 98%, rgba(56, 208, 255, .2) 98%, var(--c-cyan) 100%); filter: drop-shadow(0 0 5px rgba(56, 208, 255, .8)); }
-#ui-c-root .uic-dock .dk-ptr::before { content: ""; position: absolute; left: calc(100% - 14 * var(--dk)); top: calc(-5 * var(--dk)); width: calc(12 * var(--dk)); height: calc(12 * var(--dk)); border-radius: 50%;
-    background: var(--c-gold); box-shadow: 0 0 0 calc(3 * var(--dk)) rgba(255, 178, 30, .35), 0 0 calc(14 * var(--dk)) var(--c-orange); }
-#ui-c-root .uic-dock.has .dk-ptr { opacity: 1; }
-#ui-c-root .uic-dock .dk-w, #ui-c-root .uic-dock .dk-g { position: absolute; white-space: nowrap; font-family: var(--f-label); transform-origin: 0 50%; }
-#ui-c-root .uic-dock .dk-w { opacity: .85; transition: transform .38s cubic-bezier(.2, .8, .2, 1), opacity .3s; }
-#ui-c-root .uic-dock .dk-w.on { transform: translate(var(--tx), var(--ty)) scale(var(--sc)); opacity: 1; }
-#ui-c-root .uic-dock .dk-w .wd { position: relative; display: block; transform-origin: 0 50%; transition: filter .3s; }
-#ui-c-root .uic-dock .dk-w.on .wd { filter: drop-shadow(0 0 calc(14 * var(--dk)) rgba(248, 152, 0, .6)); }
-#ui-c-root .uic-dock .dk-w .ol { display: block; color: rgba(222, 236, 255, .95); text-shadow: 0 2px 16px rgba(0, 8, 40, .95), 0 0 3px rgba(0, 8, 40, .9); }
-#ui-c-root .uic-dock .dk-w .fl { position: absolute; left: 0; top: 0; display: block; color: transparent; background: linear-gradient(90deg, #fff3b8, #ffb21e 45%, #f87800); -webkit-background-clip: text; background-clip: text; clip-path: inset(0 100% 0 0); transition: clip-path .4s cubic-bezier(.2, .8, .2, 1); }
-#ui-c-root .uic-dock .dk-w.on .fl { clip-path: inset(0 0 0 0); }
-#ui-c-root .uic-dock[data-kick="a"] .dk-w.on .wd { animation: uic-dk-pop-a .16s ease-out; }
-#ui-c-root .uic-dock[data-kick="b"] .dk-w.on .wd { animation: uic-dk-pop-b .16s ease-out; }
-#ui-c-root .uic-dock .dk-g { color: transparent; -webkit-text-stroke: max(1px, var(--dk)) rgba(110, 210, 255, .7); opacity: 0; transition: opacity .3s; }
-#ui-c-root .uic-dock .dk-g.on { opacity: .4; }
-@keyframes uic-dk-turn { to { transform: rotate(360deg); } }
-@keyframes uic-dk-breath { 50% { opacity: .72; } }
-@keyframes uic-dk-flash-a { 0% { opacity: 1; } 100% { opacity: 0; } }
-@keyframes uic-dk-flash-b { 0% { opacity: 1; } 100% { opacity: 0; } }
-@keyframes uic-dk-pop-a { 0% { transform: scale(1); } 45% { transform: scale(1.09); } 100% { transform: scale(1); } }
-@keyframes uic-dk-pop-b { 0% { transform: scale(1); } 45% { transform: scale(1.09); } 100% { transform: scale(1); } }
-/* list rows on the arc (name, element chip, MP cost): the same slots and dock slide as the commands */
-#ui-c-root .uic-dock .dk-w.rw { display: flex; align-items: center; }
-#ui-c-root .uic-dock .dk-w.rw .tn { flex: 0 1 auto; min-width: 0; display: block; overflow: hidden; white-space: nowrap; text-overflow: clip; font-family: var(--f-text); font-weight: 700; color: #e6eeff;
-    text-shadow: 0 2px 14px rgba(0, 8, 40, .95), 0 0 3px rgba(0, 8, 40, .9); transition: color .2s; }
-#ui-c-root .uic-dock .dk-w.rw .chip { font-style: normal; flex: none; display: block; box-sizing: border-box; text-align: center; font-family: var(--f-label); letter-spacing: .5px; border: 1.5px solid currentColor; border-radius: 99px; color: var(--c-cyan); }
-#ui-c-root .uic-dock .dk-w.rw .tm { flex: none; display: block; text-align: right; font-family: var(--f-text); font-weight: 700; color: var(--c-num); text-shadow: 0 2px 12px #000; }
-#ui-c-root .uic-dock .dk-w.rw.on .tn { color: #ffd270; text-shadow: 0 0 18px rgba(248, 152, 0, .65), 0 2px 12px #000; }
-#ui-c-root .uic-dock .dk-w.rw.dis .tn, #ui-c-root .uic-dock .dk-w.rw.dis .tm { color: #6f7aa8; }
-#ui-c-root .uic-dock .dk-w.rw.dis .chip { opacity: .45; }
-#ui-c-root .uic-dock .dk-w.rw::after { content: ""; position: absolute; left: 0; bottom: -4px; height: 2px; width: 0; background: linear-gradient(90deg, var(--c-orange), rgba(248, 152, 0, 0)); transition: width .35s; }
-#ui-c-root .uic-dock .dk-w.rw.on::after { width: 100%; }
-#ui-c-root .uic-dock .dk-ttl { position: absolute; white-space: nowrap; font-family: var(--f-label); letter-spacing: 6px; color: var(--c-cyan); text-shadow: 0 1px 8px #000; display: flex; align-items: center; gap: .6em; }
-#ui-c-root .uic-dock .dk-ttl .cap { font-style: normal; font-size: .75em; letter-spacing: 0; padding: 0 .5em; border: 1.5px solid currentColor; border-radius: 4px; color: var(--c-dim-label); }
-/* the jolt: a small physical kick of the resting arc on every cursor move (the flash is separate) */
-#ui-c-root .uic-dock[data-kick="a"] .dk-gd { animation: uic-dk-breath 4.5s ease-in-out infinite, uic-dk-jolt-a .15s ease-out; }
-#ui-c-root .uic-dock[data-kick="b"] .dk-gd { animation: uic-dk-breath 4.5s ease-in-out infinite, uic-dk-jolt-b .15s ease-out; }
-@keyframes uic-dk-jolt-a { 0% { transform: translate(-3px, 2px) rotate(-1.5deg); } 100% { transform: none; } }
-@keyframes uic-dk-jolt-b { 0% { transform: translate(-3px, 2px) rotate(-1.5deg); } 100% { transform: none; } }
+#ui-c-root .uic-dock .dk-nav { position: absolute; }
+#ui-c-root .uic-dock .dk-tilt { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-style: preserve-3d;
+    transform: none; transition: transform 220ms cubic-bezier(.16, 1, .3, 1); }
+#ui-c-root .uic-dock .dk-railw { position: absolute; left: 0; top: 0; }
+#ui-c-root .uic-dock .dk-rail { display: block; width: 100%; height: 100%; overflow: visible; }
+#ui-c-root .uic-dock .dk-cmds { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-style: preserve-3d; animation: uic-dock-enter 280ms cubic-bezier(.16, 1, .3, 1) both; }
+
+/* Resting blade: crisp floating pure-white slanted parallelogram with hairline ultramarine edge and cool-blue elevation */
+#ui-c-root .uic-dock .dk-b { position: absolute; left: 0; top: 0; box-sizing: border-box; display: block; white-space: nowrap; font-family: var(--f-label);
+    min-width: calc(144 * var(--dk)); padding: calc(7 * var(--dk)) calc(22 * var(--dk)); text-align: left;
+    border: max(1.5px, calc(1.5 * var(--dk))) solid rgba(13, 43, 122, .22);
+    background: linear-gradient(180deg, rgba(255, 255, 255, .97) 0%, rgba(242, 248, 255, .95) 100%);
+    clip-path: polygon(calc(12 * var(--dk)) 0, 100% 0, calc(100% - 12 * var(--dk)) 100%, 0 100%);
+    filter: drop-shadow(0 calc(4 * var(--dk)) calc(10 * var(--dk)) rgba(13, 43, 122, .22));
+    transition: transform .2s ease-out, opacity .2s ease-out, min-width .2s ease-out, padding .2s ease-out, background .2s ease-out, border-color .2s ease-out; }
+/* Focused blade & Tech hero blade: solid Digimon Safety Orange with crisp white bold italic text */
+#ui-c-root .uic-dock .dk-b.on, #ui-c-root .uic-dock .dk-tb {
+    border-color: #e85500;
+    background: linear-gradient(90deg, #ff6a00 0%, #ff8514 100%);
+    clip-path: polygon(calc(14 * var(--dk)) 0, 100% 0, calc(100% - 14 * var(--dk)) 100%, 0 100%);
+    filter: drop-shadow(0 calc(4 * var(--dk)) 0 #c94600) drop-shadow(0 calc(8 * var(--dk)) calc(16 * var(--dk)) rgba(255, 106, 0, .35)); }
+#ui-c-root .uic-dock .dk-b.on { min-width: calc(228 * var(--dk)); padding: calc(11 * var(--dk)) calc(28 * var(--dk)); }
+#ui-c-root .uic-dock .dk-bv { position: absolute; left: 0; right: 0; top: 0; height: calc(2 * var(--dk)); background: rgba(0, 200, 255, .55); pointer-events: none; }
+#ui-c-root .uic-dock .dk-b.on .dk-bv, #ui-c-root .uic-dock .dk-tb .dk-bv { background: rgba(255, 255, 255, .45); }
+#ui-c-root .uic-dock .dk-row { display: flex; align-items: center; justify-content: space-between; gap: calc(16 * var(--dk)); }
+
+/* Blade text: crisp bold italic royal ultramarine on white; pure white on Safety Orange */
+#ui-c-root .uic-dock .dk-t, #ui-c-root .uic-dock .dk-tn { display: block; font-family: var(--f-label); font-weight: 800; font-style: italic; letter-spacing: .03em; line-height: 1; white-space: nowrap;
+    -webkit-text-stroke: 0; text-shadow: none; }
+#ui-c-root .uic-dock .dk-t { font-size: max(8px, calc(19 * var(--dk))); color: #0d2b7a; transition: font-size .2s ease-out, color .2s ease-out; }
+#ui-c-root .uic-dock .dk-b.on .dk-t { font-size: max(8px, calc(30 * var(--dk))); color: #ffffff; }
+/* Right-hand hint: subtle pure white on focused blade; crisp orange/crimson DV% on resting DV blade */
+#ui-c-root .uic-dock .dk-h { display: block; font-family: var(--f-num); font-size: max(8px, calc(11 * var(--dk))); font-weight: 700; letter-spacing: .06em; line-height: 1; color: rgba(255, 255, 255, .86); white-space: nowrap; }
+#ui-c-root .uic-dock .dk-h.dv { color: #ff6a00; font-weight: 800; letter-spacing: 0; }
+
+/* Battle sub-lists (TECH / BATTLE ITEMS / TAG PARTNER) */
+#ui-c-root .uic-dock .dk-lst { position: absolute; display: flex; flex-direction: column; align-items: stretch; gap: calc(10 * var(--dk)); width: max-content; transform-style: preserve-3d; animation: uic-dock-list-enter 260ms cubic-bezier(.16, 1, .3, 1) both; }
+#ui-c-root .uic-dock .dk-l-item, #ui-c-root .uic-dock .dk-l-tag { gap: calc(9 * var(--dk)); }
+#ui-c-root .uic-dock .dk-hd { display: flex; align-items: center; gap: calc(10 * var(--dk)); padding-left: calc(8 * var(--dk)); }
+#ui-c-root .uic-dock .dk-l-item .dk-hd, #ui-c-root .uic-dock .dk-l-tag .dk-hd { justify-content: space-between; }
+#ui-c-root .uic-dock .dk-ttl { font-family: var(--f-label); font-size: max(8px, calc(14 * var(--dk))); font-weight: 800; font-style: italic; letter-spacing: .28em; color: #0d2b7a; line-height: 1;
+    paint-order: stroke fill; -webkit-text-stroke: calc(4 * var(--dk)) rgba(255, 255, 255, .94);
+    text-shadow: 0 calc(2 * var(--dk)) calc(8 * var(--dk)) rgba(13, 43, 122, .22); }
+#ui-c-root .uic-dock .dk-l-item .dk-ttl, #ui-c-root .uic-dock .dk-l-tag .dk-ttl { letter-spacing: .24em; }
+#ui-c-root .uic-dock .dk-keys { display: flex; align-items: center; gap: calc(6 * var(--dk)); }
+#ui-c-root .uic-dock .dk-key { font-style: normal; padding: calc(2 * var(--dk)) calc(10 * var(--dk)); border-radius: calc(12 * var(--dk)); background: #ffffff; border: max(1.5px, calc(1.5 * var(--dk))) solid #00c8ff;
+    color: #0d2b7a; font-family: var(--f-num); font-size: max(8px, calc(11 * var(--dk))); font-weight: 800; line-height: 1.4; box-shadow: 0 calc(3 * var(--dk)) calc(8 * var(--dk)) rgba(13, 43, 122, .2); }
+#ui-c-root .uic-dock .dk-ct { font-style: normal; font-family: var(--f-num); font-size: max(8px, calc(12 * var(--dk))); font-weight: 700; color: #0d2b7a; line-height: 1.4; background: rgba(255, 255, 255, .96);
+    padding: calc(2 * var(--dk)) calc(10 * var(--dk)); border-radius: calc(12 * var(--dk)); border: max(1px, calc(1 * var(--dk))) solid rgba(13, 43, 122, .22); box-shadow: 0 calc(3 * var(--dk)) calc(8 * var(--dk)) rgba(13, 43, 122, .18); white-space: nowrap; }
+
+/* Tech hero blade */
+#ui-c-root .uic-dock .dk-tb { position: relative; box-sizing: border-box; padding: calc(13 * var(--dk)) calc(24 * var(--dk)); }
+#ui-c-root .uic-dock .dk-tb.dis { opacity: .55; }
+#ui-c-root .uic-dock .dk-tb .dk-row { justify-content: flex-start; gap: calc(16 * var(--dk)); }
+#ui-c-root .uic-dock .dk-tn { font-size: max(8px, calc(28 * var(--dk))); color: #ffffff; }
+#ui-c-root .uic-dock .dk-cost { display: block; margin-left: calc(8 * var(--dk)); font-family: var(--f-num); font-size: max(8px, calc(24 * var(--dk))); font-weight: 800; line-height: 1; color: #ffe000; text-shadow: none; }
+#ui-c-root .uic-dock .dk-ul { margin-top: calc(7 * var(--dk)); height: calc(2 * var(--dk)); width: 100%; background: linear-gradient(90deg, rgba(255, 255, 255, .85), rgba(255, 255, 255, .3), transparent); }
+
+/* Element crest pill inside Tech blade */
+#ui-c-root .uic-dock .dk-cr { display: inline-flex; align-items: center; gap: calc(6 * var(--dk)); padding: calc(4 * var(--dk)) calc(12 * var(--dk)); border: max(1.5px, calc(1.5 * var(--dk))) solid rgba(255, 255, 255, .85);
+    background: var(--ec, #0d2b7a); color: #ffffff; font-family: var(--f-label); font-size: max(8px, calc(11 * var(--dk))); font-weight: 800; letter-spacing: .1em; line-height: 1; white-space: nowrap; flex: none;
+    border-radius: calc(14 * var(--dk)); }
+#ui-c-root .uic-dock .dk-cr svg { width: calc(13 * var(--dk)); height: calc(13 * var(--dk)); flex: none; }
+
+/* Quick strip: clean white pills, focused pill snaps to Safety Orange */
+#ui-c-root .uic-dock .dk-qs { display: flex; align-items: center; gap: calc(8 * var(--dk)); padding-left: calc(8 * var(--dk)); }
+#ui-c-root .uic-dock .dk-q { padding: calc(4 * var(--dk)) calc(12 * var(--dk)); font-family: var(--f-label); font-size: max(8px, calc(12 * var(--dk))); font-weight: 700; line-height: 1.4; white-space: nowrap; flex: none;
+    border-radius: calc(14 * var(--dk)); border: max(1.5px, calc(1.5 * var(--dk))) solid rgba(13, 43, 122, .22); background: rgba(255, 255, 255, .96); color: #0d2b7a; box-shadow: 0 calc(3 * var(--dk)) calc(8 * var(--dk)) rgba(13, 43, 122, .18);
+    transition: background .16s ease-out, border-color .16s ease-out, color .16s ease-out, transform .16s cubic-bezier(.22, 1.18, .36, 1); }
+#ui-c-root .uic-dock .dk-q.on { background: #ff6a00; border-color: #e85500; color: #ffffff; transform: translateY(calc(-2 * var(--dk))); box-shadow: 0 calc(3 * var(--dk)) calc(10 * var(--dk)) rgba(255, 106, 0, .35); }
+#ui-c-root .uic-dock .dk-q.dk-back { margin-left: calc(4 * var(--dk)); padding: calc(4 * var(--dk)) calc(12 * var(--dk)); background: #0d2b7a; border-color: #00c8ff; color: #ffffff; }
+#ui-c-root .uic-dock .dk-hd .dk-q.dk-back { margin-left: 0; padding: calc(2 * var(--dk)) calc(10 * var(--dk)); }
+
+/* Stacked blades (battle items, Tag partners) */
+#ui-c-root .uic-dock .dk-lst .dk-lb { position: relative; left: auto; top: auto; min-width: calc(260 * var(--dk)); padding: calc(10 * var(--dk)) calc(22 * var(--dk));
+    clip-path: polygon(calc(12 * var(--dk)) 0, 100% 0, calc(100% - 12 * var(--dk)) 100%, 0 100%); }
+#ui-c-root .uic-dock .dk-lst .dk-lb .dk-row { gap: calc(24 * var(--dk)); }
+#ui-c-root .uic-dock .dk-lst .dk-lb .dk-t { font-size: max(8px, calc(18 * var(--dk))); color: #0d2b7a; }
+#ui-c-root .uic-dock .dk-lst .dk-lb.on .dk-t { font-size: max(8px, calc(19 * var(--dk))); color: #ffffff; }
+#ui-c-root .uic-dock .dk-lst .dk-lb.on { border-color: #e85500; box-shadow: none; min-width: calc(260 * var(--dk)); padding: calc(10 * var(--dk)) calc(22 * var(--dk)); }
+#ui-c-root .uic-dock .dk-lst .dk-lb .dk-h { font-size: max(8px, calc(14 * var(--dk))); font-weight: 800; letter-spacing: 0; color: #ff6a00; }
+#ui-c-root .uic-dock .dk-lst .dk-lb.on .dk-h { color: #ffffff; }
+#ui-c-root .uic-dock .dk-lst .dk-lb.dis { opacity: .48; }
+#ui-c-root .uic-dock .dk-lf { display: flex; align-items: center; gap: calc(12 * var(--dk)); }
+#ui-c-root .uic-dock .dk-lv { font-family: var(--f-num); font-size: max(8px, calc(13 * var(--dk))); font-weight: 700; line-height: 1; color: #ff6a00; }
+#ui-c-root .uic-dock .dk-lst .dk-lb.on .dk-lv { color: #ffe000; }
+#ui-c-root .uic-dock .dk-l-tag .dk-lb .dk-h { font-size: max(8px, calc(13 * var(--dk))); font-weight: 700; color: #0cc46b; }
+#ui-c-root .uic-dock .dk-l-tag .dk-lb.on .dk-h { color: #ffffff; }
+#ui-c-root .uic-dock .dk-lst .dk-lb { animation: uic-dock-list-enter 250ms cubic-bezier(.16, 1, .3, 1) both; }
+#ui-c-root .uic-dock .dk-lst .dk-lb:nth-child(3) { animation-delay: 28ms; }
+#ui-c-root .uic-dock .dk-lst .dk-lb:nth-child(4) { animation-delay: 56ms; }
+#ui-c-root .uic-dock .dk-lst .dk-lb:nth-child(5) { animation-delay: 84ms; }
+#ui-c-root .uic-dock .dk-lst .dk-lb:nth-child(6) { animation-delay: 112ms; }
+#ui-c-root .uic-dock .dk-lst .dk-tb { animation: uic-dock-list-enter 240ms cubic-bezier(.22, 1.16, .36, 1) both; }
+@keyframes uic-dock-enter {
+    from { opacity: 0; transform: translate3d(-34px, 0, 0) scale(.96); }
+    to   { opacity: 1; transform: none; }
+}
+@keyframes uic-dock-list-enter {
+    from { opacity: 0; transform: translate3d(44px, 0, 0) scale(.97); }
+    to   { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #ui-c-root .uic-dock .dk-tilt { transition: none; }
+}

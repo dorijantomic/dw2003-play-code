@@ -19,6 +19,14 @@ interface UiCapturePackDef { name: string; ids?: Record<string, UiCaptureSpriteI
 
 let cur: UiCaptureScope | null = null;
 
+/** Where a piece of art the game drew inside the rect `from` (native, the game's own draw space) is drawn instead: its top-left at `to`, scaled by `k`. */
+export interface ArtMove { from: { x: number; y: number; w: number; h: number; }; to: { x: number; y: number; }; k: number; }
+/** One art draw the scope kept: the transform the game drew with, the native rect of its pixels (null = unknown) and the drawing itself. */
+export interface ArtOp { m: { a: number; b: number; c: number; d: number; e: number; f: number; }; rect: { x: number; y: number; w: number; h: number; } | null; draw: (art: CanvasRenderingContext2D) => void; }
+let moves: ArtMove[] = [];
+/** A composer asks for the art inside `from` to be drawn at `to` (top-left) scaled by `k` (design: item icons of the C3 rows move to the C3 row). */
+export const moveArt = (from: ArtMove["from"], to: ArtMove["to"], k = 1) => { moves.push({ from, to, k }); };
+
 export const capturing = () => cur !== null && !cur.inArt;
 
 /** Pixel bounds of clip `id` in pack `p` (from the loaded sheet record), or null. */
@@ -39,21 +47,69 @@ export function clipBounds(p: UiCapturePackDef, id: string | number) {
  * text widgets.
  */
 export function begin(key: string, ctx: CanvasRenderingContext2D, m0: Required<UiMatrix>, getArt: () => CanvasRenderingContext2D, o: { texts?: boolean; } = {}) {
-    cur = { key, ctx, m0, getArt, parts: [], runs: [], unclaimed: [], claimed: [], arts: 0, inArt: false, domText: 0, texts: !!o.texts };
+    moves = [];
+    cur = { key, ctx, m0, getArt, parts: [], runs: [], unclaimed: [], claimed: [], arts: 0, inArt: false, domText: 0, texts: !!o.texts, artOps: [] };
 }
 
-/** Close the scope and return what it saw. */
-export function end(): UiCaptureScope | null {
+/**
+ * Close the scope and return what it saw. The art the game drew is drawn now (where the game put it), unless `keepArt`: then the caller
+ * composes first (a composer may ask moveArt) and calls flushArt.
+ */
+export function end(keepArt = false): UiCaptureScope | null {
     const s = cur;
     cur = null;
+    if (s && !keepArt) flushArt(s);
     return s;
+}
+
+/** Draw the art a scope kept, each piece where the game put it or where a composer's moveArt sent it, in the game's draw order. */
+export function flushArt(s: UiCaptureScope) {
+    const ops = s.artOps;
+    s.artOps = [];
+    if (!ops.length) return;
+    const art = s.getArt();
+    if (!art) return;
+    s.inArt = true;
+    try {
+        for (const op of ops) {
+            const c = op.rect ? { x: op.rect.x + op.rect.w / 2, y: op.rect.y + op.rect.h / 2 } : null;
+            const mv = c ? moves.find((v) => c.x >= v.from.x && c.x < v.from.x + v.from.w && c.y >= v.from.y && c.y < v.from.y + v.from.h) : null;
+            // the game's transform (scale + translate only) then: top-left of the piece -> `to`, scaled by k
+            const m = mv && op.rect ? { a: op.m.a * mv.k, b: 0, c: 0, d: op.m.d * mv.k, e: op.m.e + op.m.a * (mv.to.x - mv.k * op.rect.x), f: op.m.f + op.m.d * (mv.to.y - mv.k * op.rect.y) } : op.m;
+            art.setTransform(m.a, m.b, m.c, m.d, m.e, m.f);
+            op.draw(art);
+        }
+    } finally { s.inArt = false; }
+    moves = [];
+}
+
+/** Draw art on the art canvas now, in the game's own place (everything but the small icons a composer may move). */
+function drawNow(s: UiCaptureScope, m: ArtOp["m"], draw: ArtOp["draw"]) {
+    const art = s.getArt();
+    if (!art) return false;
+    art.setTransform(m.a, m.b, m.c, m.d, m.e, m.f);
+    s.inArt = true;
+    try { draw(art); } finally { s.inArt = false; }
+    return true;
+}
+
+/** A sprite or icon (up to 36 x 36 native) a composer may move/scale (moveArt): item icons, stat/element icons, 32x32 partner portraits. */
+const isIcon = (b: { w: number; h: number; } | null) => !!b && b.w <= 36 && b.h <= 36;
+
+/** Keep one art draw for flushArt (the game's own transform `m`, the native rect of its pixels). */
+function keepArtOp(s: UiCaptureScope, m: ArtOp["m"], rect: ArtOp["rect"], draw: ArtOp["draw"]) {
+    s.artOps.push({ m, rect, draw });
 }
 
 /**
  * The clip hook (web/screenpack.js): returns true when the scope took the draw. `draw(artCtx)` re-runs the real drawing on another context.
  */
-/** The battle's list rows (technique / item) carry the game's own little row icons (cmfont 57, 95, 97): the arc rows replace them (the element chip, the quantity), so they are taken and not drawn. */
-const battleIconClaim = (pack: string, id: string | number): UiClaim | null => (pack === "cmfont" && [57, 95, 97].includes(Number(String(id).split("#")[0])) ? { part: "rowIcon", layer: "under" } : null);
+/** The battle's list rows (technique / item) carry the game's own little row icons (cmfont 55..63 for techniques, 72..99 for items): the arc rows replace them (the element chip, the quantity), so they are taken and not drawn. */
+const battleIconClaim = (pack: string, id: string | number): UiClaim | null => {
+    if (pack !== "cmfont") return null;
+    const n = Number(String(id).split("#")[0]);
+    return (n >= 55 && n <= 63) || (n >= 72 && n <= 99) ? { part: "rowIcon", layer: "under" } : null;
+};
 export function clipHook(ctx: CanvasRenderingContext2D, p: UiCapturePackDef, id: string | number, x: number, y: number, draw: (c: CanvasRenderingContext2D) => void, drawW = null) {
     const s = cur;
     if (!s || s.inArt || ctx !== s.ctx) return false;
@@ -76,35 +132,46 @@ export function clipHook(ctx: CanvasRenderingContext2D, p: UiCapturePackDef, id:
         if (claim.artInset && b) { drawInset(s, m, x + b.x, y + b.y, b.w, b.h, claim.artInset, draw); return true; }
         if (!claim.keepArt) return true;
         // keepArt: a picture of a grid (card face, drill picture) -- the part is a frame under it, the picture stays the game's pixels
-        const art = s.getArt();
-        if (!art) return false;
-        art.setTransform(m.a, m.b, m.c, m.d, m.e, m.f);
-        s.inArt = true;
-        try { draw(art); } finally { s.inArt = false; }
+        if (!drawNow(s, m, draw)) return false;
         s.arts++;
         return true;
     }
     s.unclaimed.push({ pack: p?.name ?? null, id: String(id), x, y, w: b?.w ?? 0, h: b?.h ?? 0, listed: listedArt, flat: !listedArt && !!b && b.w >= 24 && b.h >= 12 && (b.w > 48 || b.h > 48) });   // a sprite up to 48 x 48 is art by size, not a plate
-    const art = s.getArt();
-    if (!art) return false;
-    art.setTransform(m.a, m.b, m.c, m.d, m.e, m.f);
-    s.inArt = true;
-    try { draw(art); } finally { s.inArt = false; }
-    return true;
+    // an icon or small sprite (or multi-layer icon column like stat/element icons) is kept until the composer has run (it may move/scale it)
+    if (isIcon(b)) {
+        if (!s.getArt()) return false;
+        keepArtOp(s, m, { x: x + b!.x, y: y + b!.y, w: b!.w, h: b!.h }, draw);
+        return true;
+    }
+    const iconLayers = p?.ids?.[String(id)]?.layers;
+    const sheetImg = (p as UiCapturePackDef & { img?: CanvasImageSource })?.img;
+    if (sheetImg && Array.isArray(iconLayers) && iconLayers.length >= 2 && iconLayers.every((l) => (l.w | 0) <= 16 && (l.h | 0) <= 16)) {
+        if (!s.getArt()) return false;
+        for (const l of iconLayers) {
+            const lx = x + (l.dx | 0), ly = y + (l.dy | 0), lw = l.w | 0, lh = l.h | 0;
+            keepArtOp(s, m, { x: lx, y: ly, w: lw, h: lh }, (art) => {
+                art.imageSmoothingEnabled = false;
+                art.drawImage(sheetImg, l.x, l.y, lw, lh, lx, ly, lw, lh);
+            });
+        }
+        return true;
+    }
+    return drawNow(s, m, draw);
 }
 
 /** The sheet pieces of clip `id` whose size is one of `sizes` ([[w, h]]): the pictures inside a claimed frame. */
 export const artPieces = (layers: UiCaptureLayer[] = [], sizes: readonly (readonly [number, number])[] = []) => layers.filter((l) => sizes.some(([w, h]) => (l.w | 0) === w && (l.h | 0) === h));
 
 /** Draw only those pieces, in their own pixels, on the art canvas (the frame around them is the C plate). */
-function drawPieces(s: { getArt: () => CanvasRenderingContext2D | null; arts: number }, m: DOMMatrix, p: UiCapturePackDef & { img?: CanvasImageSource }, id: string | number, x: number, y: number, sizes: readonly (readonly [number, number])[]) {
+function drawPieces(s: UiCaptureScope, m: DOMMatrix, p: UiCapturePackDef & { img?: CanvasImageSource }, id: string | number, x: number, y: number, sizes: readonly (readonly [number, number])[]) {
     const pieces = artPieces(p.ids?.[String(id)]?.layers, sizes);
-    if (!pieces.length || !p.img) return;
+    const img = p.img;
+    if (!pieces.length || !img) return;
     const art = s.getArt();
     if (!art) return;
     art.setTransform(m.a, m.b, m.c, m.d, m.e, m.f);
     art.imageSmoothingEnabled = false;
-    for (const l of pieces) art.drawImage(p.img, l.x, l.y, l.w, l.h, x + l.dx, y + l.dy, l.w, l.h);
+    for (const l of pieces) art.drawImage(img, l.x, l.y, l.w, l.h, x + l.dx, y + l.dy, l.w, l.h);
     s.arts++;
 }
 
@@ -112,7 +179,7 @@ function drawPieces(s: { getArt: () => CanvasRenderingContext2D | null; arts: nu
 export const insetRect = (x: number, y: number, w: number, h: number, [l, t, r, b]: readonly [number, number, number, number]) => ({ x: x + l, y: y + t, w: Math.max(0, w - l - r), h: Math.max(0, h - t - b) });
 
 /** Draw a clip on the art canvas cut to its inner rect (a button's word): the frame around it is the C plate, the word stays pixels. */
-function drawInset(s: { getArt: () => CanvasRenderingContext2D | null; inArt: boolean; arts: number }, m: DOMMatrix, x: number, y: number, w: number, h: number, inset: readonly [number, number, number, number], draw: (c: CanvasRenderingContext2D) => void) {
+function drawInset(s: UiCaptureScope, m: DOMMatrix, x: number, y: number, w: number, h: number, inset: readonly [number, number, number, number], draw: (c: CanvasRenderingContext2D) => void) {
     const art = s.getArt();
     if (!art) return;
     const r = insetRect(x, y, w, h, inset);
@@ -124,16 +191,17 @@ function drawInset(s: { getArt: () => CanvasRenderingContext2D | null; inArt: bo
     s.arts++;
 }
 
-/** Art that is not a clip (a partner picture): drawn in its own pixels on the art canvas, never dropped. */
-export function artHook(ctx: CanvasRenderingContext2D | undefined, draw: (ctx: CanvasRenderingContext2D) => void) {
+/** Art that is not a clip (a partner picture): drawn in its own pixels on the art canvas, never dropped. When `rect` is given, composers may move/scale it with moveArt. */
+export function artHook(ctx: CanvasRenderingContext2D | undefined, draw: (ctx: CanvasRenderingContext2D) => void, rect: { x: number; y: number; w: number; h: number; } | null = null) {
     const s = cur;
     if (!s || s.inArt || ctx !== s.ctx) return false;
-    const art = s.getArt();
-    if (!art) return false;
-    const m = ctx!.getTransform();
-    art.setTransform(m.a, m.b, m.c, m.d, m.e, m.f);
-    s.inArt = true;
-    try { draw(art); } finally { s.inArt = false; }
+    if (rect) {
+        if (!s.getArt()) return false;
+        keepArtOp(s, ctx!.getTransform(), rect, draw);
+        s.arts++;
+        return true;
+    }
+    if (!drawNow(s, ctx!.getTransform(), draw)) return false;
     s.arts++;
     return true;
 }

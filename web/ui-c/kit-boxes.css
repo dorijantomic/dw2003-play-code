@@ -1,0 +1,125 @@
+/* Concept B kit (KP-9 confirm & quantity, KP-10 message band & speech balloon, KP-11 place card, KP-12 footer).
+   Every length uses --d design units; every colour is a tokens.css token, flat, no hex. */
+#ui-c-root .uic-kb-part { position: absolute; box-sizing: border-box; }
+
+/* KP-9: confirm box — clean floating white card with soft cobalt shadow */
+#ui-c-root .uic-kb-confirm { display: flex; flex-direction: column; }
+#ui-c-root .uic-kb-confirm-plate {
+    position: absolute; left: 0; top: 0; right: 0; bottom: 0;
+    border-radius: calc(14 * var(--d));
+    border: calc(2 * var(--d)) solid var(--uic-confirm-edge, var(--c-edge));
+    background: var(--c-body-grad);
+    box-shadow: 0 calc(8 * var(--d)) calc(18 * var(--d)) var(--c-shadow);
+}
+#ui-c-root .uic-kb-confirm-prompt {
+    position: relative; font-family: var(--f-label); font-weight: 700; color: var(--c-ink);
+    padding-left: calc(24 * var(--d)); padding-right: calc(24 * var(--d));
+    font-size: calc(26 * var(--d)); line-height: calc(40 * var(--d));
+}
+#ui-c-root .uic-kb-confirm-row { position: relative; display: block; min-height: calc(40 * var(--d)); }
+#ui-c-root .uic-kb-confirm-row.uic-kb-on { margin-right: calc(24 * var(--d)); }
+#ui-c-root .uic-kb-confirm-focus { display: block; }
+
+/* KP-9: quantity spinner — floating white pill with Safety Orange border when live */
+#ui-c-root .uic-kb-quantity { display: flex; flex-direction: row; align-items: center; }
+#ui-c-root .uic-kb-quantity-plate {
+    position: absolute; left: 0; top: 0; right: 0; bottom: 0;
+    border-radius: calc(14 * var(--d));
+    border: calc(2 * var(--d)) solid var(--uic-quantity-edge, var(--c-edge));
+    background: var(--c-body-grad);
+    box-shadow: 0 calc(8 * var(--d)) calc(18 * var(--d)) var(--c-shadow);
+}
+#ui-c-root .uic-kb-quantity-prompt {
+    position: relative; font-family: var(--f-label); font-weight: 700; color: var(--c-ink);
+    padding-left: calc(24 * var(--d)); padding-right: calc(24 * var(--d));
+    font-size: calc(26 * var(--d)); line-height: calc(40 * var(--d));
+}
+#ui-c-root .uic-kb-quantity-x, #ui-c-root .uic-kb-quantity-count { position: relative; }
+#ui-c-root .uic-kb-quantity-x {
+    font-family: var(--f-label); font-weight: 700; color: var(--c-dim-label);
+    width: calc(26 * var(--d)); text-align: center;
+    font-size: calc(26 * var(--d)); line-height: calc(40 * var(--d));
+}
+#ui-c-root .uic-kb-quantity-count {
+    font-family: var(--f-num); font-weight: 800; color: var(--c-num-gold); text-align: right;
+    font-variant-numeric: tabular-nums;
+    font-size: calc(40 * var(--d)); line-height: calc(52 * var(--d));
+}
+#ui-c-root .uic-kb-arrow {
+    position: relative; color: var(--c-orange); text-align: center;
+    width: calc(24 * var(--d)); height: calc(56 * var(--d));
+    line-height: calc(56 * var(--d)); font-size: calc(20 * var(--d));
+}
+#ui-c-root .uic-kb-arrow-down { transform: scaleY(-1); }
+
+/* KP-10: clean white system band & pure-white electric-cyan-rimmed comic speech balloon */
+#ui-c-root .uic-kb-band {
+    border-top: calc(3 * var(--d)) solid var(--c-live);
+    border-bottom: calc(2 * var(--d)) solid var(--c-edge);
+    background: var(--c-body-grad);
+    box-shadow: 0 calc(6 * var(--d)) calc(16 * var(--d)) var(--c-shadow);
+}
+#ui-c-root .uic-kb-band-line {
+    position: relative; display: block; font-family: var(--f-text); font-weight: 600; color: var(--c-body-text);
+    padding-left: calc(26 * var(--d)); padding-right: calc(26 * var(--d));
+    font-size: calc(32 * var(--d)); line-height: calc(42 * var(--d));
+}
+#ui-c-root .uic-kb-balloon {
+    border-radius: calc(18 * var(--d));
+    border: calc(3 * var(--d)) solid var(--c-bln-edge);
+    background: var(--c-bln-body);
+    box-shadow: 0 calc(8 * var(--d)) calc(18 * var(--d)) var(--c-shadow);
+}
+#ui-c-root .uic-kb-balloon-text {
+    position: absolute;
+    font-family: var(--f-text); font-weight: 600; color: var(--c-bln-ink);
+    font-size: calc(30 * var(--d)); line-height: calc(42 * var(--d));
+}
+#ui-c-root .uic-kb-balloon-name {
+    position: absolute; left: calc(16 * var(--d)); top: calc(-14 * var(--d));
+    background: var(--c-bln-tab);
+    padding-left: calc(16 * var(--d)); padding-right: calc(18 * var(--d));
+    border-radius: calc(6 * var(--d));
+}
+#ui-c-root .uic-kb-balloon-name-text {
+    font-family: var(--f-label); font-weight: 800; font-style: italic; color: var(--c-bln-name);
+    font-size: calc(22 * var(--d)); line-height: calc(34 * var(--d));
+}
+#ui-c-root .uic-kb-tail-top { clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%); }
+#ui-c-root .uic-kb-more {
+    position: absolute; right: calc(16 * var(--d)); bottom: calc(8 * var(--d));
+    width: calc(20 * var(--d)); height: calc(30 * var(--d));
+    background: var(--c-bln-more);
+    clip-path: polygon(0 0, 50% 40%, 100% 0, 100% 30%, 50% 70%, 0 30%);
+}
+
+/* KP-11: Concept B editorial place card (translucent ice-white ribbon, electric cyan accent lines, royal ultramarine title) */
+#ui-c-root .uic-kb-place-bar { position: absolute; }
+#ui-c-root .uic-kb-tone-navy { background: var(--c-pc-navy); box-shadow: 0 calc(6 * var(--d)) calc(14 * var(--d)) var(--c-shadow); }
+#ui-c-root .uic-kb-tone-blue { background: var(--c-pc-blue); }
+#ui-c-root .uic-kb-tone-cyan { background: var(--c-pc-cyan); }
+#ui-c-root .uic-kb-place-area {
+    position: absolute; left: calc(24 * var(--d)); top: calc(16 * var(--d));
+    font-family: var(--f-label); font-weight: 700; font-style: italic; color: var(--c-caption);
+    font-size: calc(32 * var(--d)); line-height: calc(44 * var(--d));
+}
+#ui-c-root .uic-kb-place-name {
+    position: absolute; left: calc(24 * var(--d)); top: calc(64 * var(--d));
+    font-family: var(--f-label); font-weight: 800; font-style: italic; color: var(--c-ink);
+    font-size: calc(44 * var(--d)); line-height: calc(58 * var(--d));
+}
+
+/* KP-12: full-width clean white editorial footer with electric-cyan top border */
+#ui-c-root .uic-kb-footer { display: flex; flex-direction: column; }
+#ui-c-root .uic-kb-footer-plate {
+    position: absolute; left: 0; top: 0; right: 0; bottom: 0;
+    border-top: calc(3 * var(--d)) solid var(--c-live);
+    background: var(--c-body-grad);
+    box-shadow: 0 calc(-4 * var(--d)) calc(12 * var(--d)) var(--c-shadow);
+}
+#ui-c-root .uic-kb-footer-line { position: relative; display: flex; align-items: center; min-height: calc(40 * var(--d)); }
+#ui-c-root .uic-kb-footer-text {
+    position: relative; font-family: var(--f-text); font-weight: 600; color: var(--c-ink);
+    padding-left: calc(12 * var(--d)); padding-right: calc(12 * var(--d));
+    font-size: calc(28 * var(--d)); line-height: calc(40 * var(--d));
+}

@@ -4,9 +4,10 @@
 // Pure: synthetic draw parts and text runs in, part descriptors out. No browser, no DOM, no game data.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { composeWindowPage } from "../web/ui-c/pages.js";
+import { renderWindowPage } from "../web/ui-c/kit-window-page.js";
 import { composeWindow } from "../web/ui-c/screens.js";
-import { ID, CONFIRM, SPINNER } from "../web/ui-c/base.js";
+import { ID, N, CONFIRM } from "../web/ui-c/base.js";
+import { KIT_SPINNER } from "../web/ui-c/kit-confirm.js";
 import { claimFor } from "../web/ui-c/claims.js";
 import { choiceScene, CHOICE_BOX, createChoice } from "../web/choice.js";
 
@@ -34,33 +35,33 @@ const confirmScene = (cursor, cursorY) => ({
     runs: [run("Buy", 130, 68), run("No", 130, 82), run(cursor, 120, cursorY)],
 });
 
-test("confirm box: the focused row is the cursor's row, pushed out to 24 dp; plain rows 60 dp in; 40 dp rows, Russo 26 / 40", () => {
+test("confirm box: only the focused row breaks out as a Safety Orange slanted ribbon; plain rows stay clean on the card with a hairline divider", () => {
     for (const [cy, on] of [[68, 0], [82, 1]]) {
-        const out = composeWindowPage(confirmScene("[enter]", cy));
+        const out = renderWindowPage(confirmScene("[enter]", cy));
         const plates = byKey(out, /^win0\.row\d\.plate$/);
-        assert.equal(plates.length, 2);
-        plates.forEach((p, k) => {
-            assert.equal(p.shape, k === on ? "rowSolid" : "row", `row ${k}, cursor on ${on}`);
-            near(p.rect.x, 100 + (k === on ? CONFIRM.onIn : CONFIRM.plainIn));
-            near(p.rect.h, Math.min(CONFIRM.rowH, 14 - 2));
-            assert.equal(p.layer, "over", "the rows follow the box's layer");
-        });
+        assert.equal(plates.length, 1);
+        assert.equal(plates[0].key, `win0.row${on}.plate`);
+        assert.equal(plates[0].shape, "bl", `cursor on ${on}`);
+        near(plates[0].rect.x, 100 + CONFIRM.onIn);
+        near(plates[0].rect.h, Math.min(CONFIRM.rowH, 14 - 2) + 2 * N(4));
+        assert.equal(plates[0].layer, "over", "the focused ribbon follows the box's layer");
         const labels = byKey(out, /^win0\.row\d\.label$/);
-        assert.deepEqual(labels.map((l) => [l.text, l.sizeDp, l.lineDp]), [["Buy", 26, 40], ["No", 26, 40]]);
-        assert.equal(labels[on].color, "var(--c-orange-ink)");
+        assert.deepEqual(labels.map((l) => [l.text, l.sizeDp, l.lineDp]), on ? [["Buy", 20, 40], ["No", 26, 40]] : [["Buy", 26, 40], ["No", 20, 40]]);
+        assert.equal(labels[on].color, "var(--c-gold)");
         assert.equal(labels[1 - on].color, null);
-        const chev = out.find((d) => d.key === "win0.cursor");
-        assert.ok(chev, "the chevron");
-        assert.ok(chev.rect.x + chev.rect.w <= 130 - 2, "the chevron stays clear of the label");
+        const orb = out.find((d) => d.key === "win0.orb");
+        assert.ok(orb, "the orb cursor");
+        assert.equal(orb.part, "orb");
+        assert.ok(orb.rect.x + orb.rect.w <= 130 - 2, "the orb stays clear of the label");
         assert.equal(byKey(out, /^win0\.plate$/)[0].layer, "over");
     }
 });
 
-test("confirm box: a hidden cursor pose ([space2], the game's blink) keeps the focused row and drops only the chevron", () => {
-    const out = composeWindowPage(confirmScene("[enter]", 82));
-    const blink = composeWindowPage(confirmScene("[space2]", 82));
+test("confirm box: a hidden cursor pose ([space2], the game's blink) keeps the focused row and drops only the orb", () => {
+    const out = renderWindowPage(confirmScene("[enter]", 82));
+    const blink = renderWindowPage(confirmScene("[space2]", 82));
     assert.deepEqual(byKey(blink, /row\d\.plate$/).map((p) => p.shape), byKey(out, /row\d\.plate$/).map((p) => p.shape));
-    assert.equal(blink.find((d) => d.key === "win0.cursor"), undefined);
+    assert.equal(blink.find((d) => d.key === "win0.orb"), undefined);
 });
 
 // ------------------------------------------------------------------------------------------------ the question box + the choice list
@@ -70,12 +71,14 @@ test("question box (field Yes / No, cmfont 69 320 x 50): the top line is the pro
         runs: [run("Download your partner Digimon now?", 18, 176), run("Yes, please!", 28, 190), run("Not yet.", 28, 204), run("[select]", 18, cy)],
     });
     for (const [cy, on] of [[190, 0], [204, 1]]) {
-        const out = composeWindowPage(scene(cy));
+        const out = renderWindowPage(scene(cy));
         assert.deepEqual(texts(out), ["Download your partner Digimon now?", "Yes, please!", "Not yet."]);
         assert.ok(out.find((d) => d.key === "win0.prompt.text"), "the prompt is a text line, not a row");
         const plates = byKey(out, /^win0\.row\d\.plate$/);
-        assert.deepEqual(plates.map((p) => p.shape), on ? ["row", "rowSolid"] : ["rowSolid", "row"]);
-        assert.deepEqual(plates.map((p) => p.layer), ["over", "over"]);
+        assert.equal(plates.length, 1);
+        assert.equal(plates[0].key, `win0.row${on}.plate`);
+        assert.equal(plates[0].shape, "bl");
+        assert.equal(plates[0].layer, "over");
     }
 });
 
@@ -93,7 +96,10 @@ test("choiceScene: web/choice.js on the Yes / No box's own frame; bottom at 222,
 test("choice list: the focused row index in the descriptors = the session's cursorIdx, after every move", () => {
     const ch = createChoice(null);
     ch.open("Take on this quest?", ["Yes", "No", "Maybe later"], () => {});
-    const focused = () => byKey(composeWindow(choiceScene(ch)), /^win0\.row\d\.plate$/).findIndex((p) => p.shape === "rowSolid");
+    const focused = () => {
+        const hit = byKey(composeWindow(choiceScene(ch)), /^win0\.row(\d)\.plate$/).find((p) => p.shape === "bl");
+        return hit ? Number(hit.key.match(/row(\d)/)[1]) : -1;
+    };
     assert.equal(focused(), 0);
     ch.moveDown(); assert.equal(ch.cursorIdx, 1); assert.equal(focused(), 1);
     ch.moveDown(); ch.moveDown(); assert.equal(focused(), 2, "clamped at the last option");
@@ -102,14 +108,14 @@ test("choice list: the focused row index in the descriptors = the session's curs
 });
 
 // ------------------------------------------------------------------------------------------------ the number spinner
-test("spinner: orange-edged box, the count Chakra 40 right-anchored on the game's right edge, X dim; arrows on the box's centre line", () => {
-    const out = composeWindowPage({
+test("spinner: amber-edged box, the count JetBrains Mono 40 right-anchored on the game's right edge, X dim; arrows on the box's centre line", () => {
+    const out = renderWindowPage({
         parts: [part("spinner", 200, 100, 60, 20), part("spinArrows", 256, 97, 8, 20)],
         runs: [run("X", 210, 105), run("12", 238, 105, { right: 250 })],
     });
-    assert.equal(out.find((d) => d.part === "spinner").edge, "var(--c-orange)");
+    assert.equal(out.find((d) => d.part === "spinner").edge, "var(--c-focus)");
     const count = out.find((d) => d.key === "spin0.count");
-    assert.deepEqual([count.text, count.role, count.align, count.sizeDp, count.lineDp], ["12", "number", "right", SPINNER.countDp, SPINNER.countLineDp]);
+    assert.deepEqual([count.text, count.role, count.align, count.sizeDp, count.lineDp], ["12", "number", "right", KIT_SPINNER.countDp, KIT_SPINNER.countLineDp]);
     near(count.rect.x + count.rect.w, 250);
     near(count.rect.y + count.rect.h / 2, 110);
     assert.equal(out.find((d) => d.key === "spin0.x").color, "var(--c-dim-label)");
@@ -120,7 +126,7 @@ test("spinner: orange-edged box, the count Chakra 40 right-anchored on the game'
 
 // ------------------------------------------------------------------------------------------------ header plates
 test("header over a list ('Not enough BIT.' on the buy list): plate over the icons, its own column only, the list text under it covered", () => {
-    const out = composeWindowPage({
+    const out = renderWindowPage({
         parts: [part("listWin", 60, 30, 200, 80), part("header", 150, 35, 200, 22, { shape: "sl" })],
         runs: [run("Not enough BIT.", 170, 42), run("Bandanna", 230, 44)],
     });
@@ -131,7 +137,7 @@ test("header over a list ('Not enough BIT.' on the buy list): plate over the ico
 });
 
 test("header price ('200 BIT'): the number Chakra 34 white, the unit Russo 24 after it", () => {
-    const out = composeWindowPage({ parts: [part("header", 150, 35, 120, 22, { shape: "sl" })], runs: [run("200 BIT", 180, 42)] });
+    const out = renderWindowPage({ parts: [part("header", 150, 35, 120, 22, { shape: "sl" })], runs: [run("200 BIT", 180, 42)] });
     const n = out.find((d) => d.text === "200"), u = out.find((d) => d.text === "BIT");
     assert.deepEqual([n.role, n.sizeDp, n.color], ["number", 34, "var(--c-ink)"]);
     assert.equal(u.sizeDp, 24);
@@ -140,7 +146,7 @@ test("header price ('200 BIT'): the number Chakra 34 white, the unit Russo 24 af
 
 // ------------------------------------------------------------------------------------------------ footer + hint lines
 test("footer: a label and its number on one pen line stay one line ('MP 16'), the number right-anchored", () => {
-    const out = composeWindowPage({ parts: [part("footer", 0, 200, 320, 40)], runs: [run("MP", 200, 212), run("16", 250, 212, { right: 262 })] });
+    const out = renderWindowPage({ parts: [part("footer", 0, 200, 320, 40)], runs: [run("MP", 200, 212), run("16", 250, 212, { right: 262 })] });
     const mp = out.find((d) => d.text === "MP"), v = out.find((d) => d.text === "16");
     assert.equal(mp.rect.y, v.rect.y, "same line");
     assert.deepEqual([v.role, v.align], ["number", "right"]);
@@ -148,7 +154,7 @@ test("footer: a label and its number on one pen line stay one line ('MP 16'), th
 });
 
 test("hint: runs on one pen line stay side by side at the game's own x (the gym's TP 1 / TP 5 / TP10)", () => {
-    const out = composeWindowPage({ parts: [part("hint", 20, 100, 200, 20, { shape: "ch" })], runs: [run("TP 1", 40, 106), run("TP 5", 90, 106), run("TP10", 140, 106)] });
+    const out = renderWindowPage({ parts: [part("hint", 20, 100, 200, 20, { shape: "ch" })], runs: [run("TP 1", 40, 106), run("TP 5", 90, 106), run("TP10", 140, 106)] });
     const t = ["TP 1", "TP 5", "TP10"].map((s) => out.find((d) => d.text === s));
     assert.ok(t.every(Boolean));
     assert.equal(new Set(t.map((d) => d.rect.y)).size, 1, "one line");

@@ -2,9 +2,13 @@
 // same-js: "did this TypeScript change the JavaScript?" — compare the tokens of a file at a
 // git ref with the tokens of the working-tree file, both stripped of types.
 //
-//   node tools/rewrite/same-js.mjs [--base REF] [paths...]
+//   node tools/rewrite/same-js.mjs [--base REF] [--base-folder DIR] [paths...]
 //
-// Default base is HEAD. Default paths are every .ts/.mts under web/ and engine/ that differs
+// Default base is HEAD. --base-folder reads the base version from a snapshot folder instead of a
+// git ref: a plain mirror (<DIR>/<path>) wins, then the story 1.1 backup layout
+// (<DIR>/untracked/<path>, and a <DIR>/tree.diff applied to REF for tracked files). A file that
+// is in neither the folder nor the diff is new at that base. The default is unchanged (HEAD).
+// Default paths are every .ts/.mts under web/ and engine/ that differs
 // from that ref or is untracked:
 //
 //   git diff --name-only REF -- web engine
@@ -22,10 +26,11 @@
 //
 // Exit code: 0 when every file is token-identical, 1 when anything differs or cannot be read.
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { createRequire } from "node:module";
-import { relative, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join, relative, resolve } from "node:path";
 
 const ts = createRequire(import.meta.url)("typescript");
 const ROOT = process.cwd();
@@ -33,13 +38,16 @@ const CTX = 40;
 
 const argv = process.argv.slice(2);
 let base = "HEAD";
+let baseFolder = "";
 const paths = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === "--base") base = argv[++i];
   else if (a.startsWith("--base=")) base = a.slice("--base=".length);
+  else if (a === "--base-folder") baseFolder = argv[++i];
+  else if (a.startsWith("--base-folder=")) baseFolder = a.slice("--base-folder=".length);
   else if (a === "-h" || a === "--help") {
-    console.log("usage: node tools/rewrite/same-js.mjs [--base REF] [paths...]");
+    console.log("usage: node tools/rewrite/same-js.mjs [--base REF] [--base-folder DIR] [paths...]");
     process.exit(0);
   } else paths.push(a);
 }
@@ -47,6 +55,14 @@ if (!base) {
   console.error("same-js: --base needs a ref");
   process.exit(2);
 }
+if (baseFolder) {
+  if (!existsSync(baseFolder) || !statSync(baseFolder).isDirectory()) {
+    console.error("same-js: --base-folder is not a folder: " + baseFolder);
+    process.exit(2);
+  }
+  baseFolder = resolve(baseFolder);
+}
+const baseLabel = baseFolder || base;
 
 const git = (args) => execFileSync("git", args, {
   cwd: ROOT,
@@ -132,7 +148,63 @@ const lineCol = (text, pos) => {
 const context = (text, pos) =>
   JSON.stringify(text.slice(Math.max(0, pos - CTX), Math.min(text.length, pos + CTX)).replace(/\s+/g, " "));
 
+/** Run git against a private index file, never the repo's own index. */
+const gitIndex = (index, args) => execFileSync("git", args, {
+  cwd: ROOT,
+  encoding: "utf8",
+  maxBuffer: 256 * 1024 * 1024,
+  stdio: ["ignore", "pipe", "pipe"],
+  env: { ...process.env, GIT_INDEX_FILE: index },
+});
+
+let indexDir = "";
+let baseIndex = "";
+/**
+ * Build (once) the tracked base of a story 1.1 backup in a private index: REF plus the backup's tree.diff, restricted to the .ts files
+ * this tool reads (the diff has binary font deletions git apply cannot use without --binary). Nothing in the repo is touched.
+ * @param {string} folder
+ * @returns {string} the index path, or "" when the folder has no tree.diff (or it cannot be applied)
+ */
+function treeDiffIndex(folder) {
+  if (baseIndex) return baseIndex;
+  if (indexDir) return "";
+  indexDir = mkdtempSync(join(tmpdir(), "same-js-index-"));
+  const diff = join(folder, "tree.diff");
+  if (!existsSync(diff)) return "";
+  const index = join(indexDir, "index");
+  const env = { ...process.env, GIT_INDEX_FILE: index };
+  try {
+    execFileSync("git", ["read-tree", base], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
+    execFileSync("git", ["apply", "--cached", "--whitespace=nowarn", "--include=web/*.ts", "--include=engine/*.ts", diff],
+      { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
+    baseIndex = index;
+    return baseIndex;
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The base text of one file from a snapshot folder: a plain mirror file first, then the backup's untracked copy, then the tracked base
+ * rebuilt from tree.diff. Missing everywhere = a new file at that base.
+ * @param {string} file
+ * @returns {string | null}
+ */
+function folderText(file) {
+  for (const candidate of [join(baseFolder, file), join(baseFolder, "untracked", file)]) {
+    if (existsSync(candidate) && statSync(candidate).isFile()) return readFileSync(candidate, "utf8");
+  }
+  const index = treeDiffIndex(baseFolder);
+  if (!index) return null;
+  try {
+    return gitIndex(index, ["cat-file", "-p", ":" + file]);
+  } catch {
+    return null;
+  }
+}
+
 function baseText(file) {
+  if (baseFolder) return folderText(file);
   try {
     return git(["show", `${base}:${file}`]);
   } catch {
@@ -162,7 +234,7 @@ for (const file of files) {
     if (nowTokens.length === 0) { same++; continue; }
     const t = nowTokens[0];
     problems.push(
-      `${file}, new file (not at ${base}), first runtime token at ${lineCol(now, t.pos)} ` +
+      `${file}, new file (not at ${baseLabel}), first runtime token at ${lineCol(now, t.pos)} ` +
       `${JSON.stringify(t.text)} — ${context(now, t.pos)}\n` +
       `    ${nowTokens.length} runtime token${nowTokens.length === 1 ? "" : "s"} in a new file; types only, please`,
     );
@@ -199,7 +271,9 @@ for (const file of files) {
 for (const s of skipped) console.log(`same-js: skipped ${s}`);
 for (const p of problems) console.log(`same-js: MISMATCH ${p}`);
 if (problems.length) {
-  console.log(`same-js: ${problems.length} of ${files.length} files differ from ${base}`);
-  process.exit(1);
+  console.log(`same-js: ${problems.length} of ${files.length} files differ from ${baseLabel}`);
+  process.exitCode = 1;
+} else {
+  console.log(`same-js: ${same} files same`);
 }
-console.log(`same-js: ${same} files same`);
+if (indexDir) { try { rmSync(indexDir, { recursive: true, force: true }); } catch {} }

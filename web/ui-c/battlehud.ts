@@ -4,10 +4,10 @@
 // parts (claims.js pgfgc00) and the text runs in, part descriptors in native units out. Every string is the game's own run, every
 // position the game's own draw position; the focused row is the row the game's own marker copy lands in (part "focus", web/battle-
 // menu-adapter.js), so the overlay never keeps a cursor of its own.
-import { applyRel, dx, dy } from "./geometry.js";
+import { relRect } from "./kit.js";
 import { clipRect, runText, restOfRuns } from "./generic.js";
-import type { UiBattleData, UiBattleHit, UiClaimedPart, UiDockListRow, UiHpBarHook, UiPart, UiPopClass, UiRect, UiReportContext, UiRingOpts, UiRingValues, UiRingVariant, UiStage, UiTextOpts } from "./types.js";
-import { N, ID, textPart, plate, rowPlate, chip, corners, messageBand, bandLine, HUD, keyBox, rowChevron, ringFrame, hudBar, PAGE_KEY, ringPart, ringTexts, dockPart, popPart, turnNode, triangle } from "./base.js";
+import type { UiBattleData, UiBattleHit, UiClaimedPart, UiDialTilt, UiDockListRow, UiHpBarHook, UiPart, UiPopClass, UiRect, UiReportContext, UiRingOpts, UiRingValues, UiRingVariant, UiStage, UiTextOpts } from "./types.js";
+import { N, ID, textPart, plate, rowPlate, chip, corners, messageBand, bandLine, HUD, FAMILY_C, ringFrame, PAGE_KEY, ringPart, ringTexts, dockPart, popPart, triangle, frac, designUnit, DESIGN, foePart, spinePart, tlPart } from "./base.js";
 import type { UiRun } from "./types.js";
 import type { UiMatrix } from "./types.js";
 
@@ -15,7 +15,7 @@ import type { UiMatrix } from "./types.js";
 /**
  * C8 sizes (native). Plates: the name slab 7 / 11 in and 5 down (132 / 196 dp wide, 13 tall), the bar track 21 down (132 / 133 x 8).
  * Command rows: 17 tall (51 dp), key box 40 dp wide, the row plate 16 right of the key box start (24 with focus), the label 8 into the
- * plate (50 dp with focus, after the chevron 4 in and 16 dp down). Labels Russo 28 / 51, plate names Russo 26 / 39, HP Chakra 28 / 42.
+ * plate (50 dp with focus, after the chevron 4 in and 16 dp down). Labels Oxanium 28 / 51, plate names Oxanium 26 / 39, HP JetBrains Mono 28 / 42.
  */
 export const BATTLE = Object.freeze({
     slabIn: { enemy: 7, player: 11 }, slabDown: 5, slabW: { enemy: 132, player: N(196) }, slabH: 13, nameIn: N(19),
@@ -25,56 +25,55 @@ export const BATTLE = Object.freeze({
 });
 const PIP = ["", "var(--c-pip-hurt)", "var(--c-pip-down)", "var(--c-pip-sick)"];
 /**
- * Where the rings sit. ONE number sets the player's ring: `main.frac`, its share of the stage's height (capped at `main.maxW` of the stage's width on
- * a tall stage); the dock's slots, dock point and arc (base.dockArc) and the two small rings all follow from the ring's size. The main ring hugs the
- * stage's real left and bottom edge (`margin` native in); the two partners' small rings (a fraction of the main side each) stand on the main ring's top
- * edge, left-aligned with it, so they never reach into the arc's column or the 3D scene. A tall (phone) stage gets bigger small rings. `stage` = the
+ * Where everything sits, in the mock's design px (hud-PartyRadialHUD / CommandArcMenu / EnemyTargetHUD / TurnOrder / TopLeft on a 1440 x 900 stage), mapped onto
+ * the real stage by `designUnit` (native per design px). The main dial hugs the stage's bottom left (centre `cx` right of the left edge, `bottom` above the bottom
+ * edge); the two small dials stand above it at the mock's offsets from the main dial's centre; the wheel's box hangs from the main dial's centre. `stage` = the
  * visible native rect { x0, y0, x1, y1 } (index.js visibleNative). Pure.
  */
-export const DOCK = Object.freeze({
-    main: { frac: 0.30, maxW: 0.36, margin: 8 },
-    mini: { fracs: [0.6, 0.5], tallFracs: [0.58, 0.46], gap: 4 },
+export const HUD_DESIGN = Object.freeze({
+    main: { side: 232, cx: 152.6, bottom: 24.6 },
+    mini: [{ side: 122, dx: -64.3, dy: -183 }, { side: 100, dx: 74.4, dy: -172.6 }],
+    foe: { top: 20, h: 58, w: 480, wFrac: 0.54, w2: 820, w2Frac: 0.6, gap: 16 },
+    spine: { right: 28, top: 24, w: 56, h: 190 },
+    tl: { left: 28, top: 24, topAmbush: 28, status: 420, tech: 300, hStatus: 84, hTech: 230, gap: 16, narrowW: 1100 },
 });
 export function dockLayout(stage: { x0: number; y0: number; x1: number; y1: number; }) {
-    const S = stage ?? { x0: 0, y0: 0, x1: 320, y1: 240 }, pad = 1, { main: m, mini: o } = DOCK, W = S.x1 - S.x0, H = S.y1 - S.y0;
-    const box = (x: number, y: number, side: number) => ({ x, y, w: side, h: side, cx: x + side / 2, cy: y + side / 2, R: side / 2 });
-    const side = Math.max(8, Math.min(m.frac * H, m.maxW * W, W - 2 * pad, H - 2 * pad));
-    const main = box(S.x0 + m.margin, S.y1 - m.margin - side, side);
-    if (main.x < S.x0 + pad) main.x = S.x0 + pad;
-    main.cx = main.x + side / 2; main.cy = main.y + side / 2;
-    const tall = H > 300, fr = tall ? o.tallFracs : o.fracs, ringTop = main.cy - main.R * 0.98;
-    const s2 = side * fr[0]!, s3 = side * fr[1]!;
-    const second = box(main.x, ringTop - o.gap - s2, s2), third = box(second.x + s2 + o.gap, ringTop - o.gap - s3, s3);
-    return { main, others: [second, third] };
+    const S = stage ?? { x0: 0, y0: 0, x1: 320, y1: 240 }, n = designUnit(S), { main: m, mini: o } = HUD_DESIGN;
+    const box = (cx: number, cy: number, side: number) => ({ x: cx - side / 2, y: cy - side / 2, w: side, h: side, cx, cy, R: side / 2 });
+    const mc = { x: S.x0 + m.cx * n, y: S.y1 - (m.bottom + m.side / 2) * n };
+    const main = box(mc.x, mc.y, m.side * n);
+    const others = o.map((q) => box(mc.x + q.dx * n, mc.y + q.dy * n, q.side * n));
+    return { main, others, n, nav: { x: mc.x + DESIGN.navDx * n, y: mc.y + DESIGN.navDy * n, n } };
 }
 
-/** The enemy block (name + thin HP bar) and the list caption share the stage's top margin (the dev label and the stage edge stay clear). */
-const CAP = Object.freeze({ top: 15, inX: 8, gap: 8, sizeDp: 26, lineDp: 34, perLine: 50 });
 /**
- * The enemy HP block, Time Stranger style: the name over a thin bar at the TOP CENTRE, about 38 % of the stage's width (2 bars side by side: 46 % in all), no number.
- * ONE data shape, N bars: `foes` = [{ name, level, hp, maxHp }]. A narrow (phone) stage uses the width left of the turn arc instead. Native units, pure.
+ * The enemy plate(s) at the top centre (hud-EnemyTargetHUD): 480 design px wide (54 % of a narrow stage), one plate per foe side by side (820 in all for 2+).
+ * ONE data shape, N plates: `foes` = [{ name, level, hp, maxHp }]. Native units, pure.
  */
-export const FOE = Object.freeze({ wFrac: 0.38, wFrac2: 0.46, gap: 4, nameH: 9, barDy: 10, barH: 1.6, pipDy: 13.6, pipH: 3, blockH: 18, arcW: 34, narrowW: 220 });
-export function foeLayout(S: { x1: number; x0: number; y0: number; }, n = 1) {
-    const W = S.x1 - S.x0, narrow = W < FOE.narrowW, cnt = Math.max(1, n | 0);
-    const total = narrow ? W - 2 * CAP.inX - FOE.arcW : (cnt > 1 ? FOE.wFrac2 : FOE.wFrac) * W, gap = cnt > 1 ? FOE.gap : 0;
-    const w = (total - gap * (cnt - 1)) / cnt, x0 = narrow ? S.x0 + CAP.inX : S.x0 + (W - total) / 2;
-    return Array.from({ length: cnt }, (_, i) => ({ x: x0 + i * (w + gap), y: S.y0 + CAP.top, w }));
+export function foeLayout(S: { x1: number; x0: number; y0: number; y1: number; }, count = 1) {
+    const n = designUnit(S), Wd = (S.x1 - S.x0) / n, cnt = Math.max(1, count | 0), F = HUD_DESIGN.foe;
+    const total = cnt > 1 ? Math.min(F.w2, F.w2Frac * Wd) : Math.min(F.w, F.wFrac * Wd), dw = (total - F.gap * (cnt - 1)) / cnt;
+    const x0 = S.x0 + (Wd - total) / 2 * n;
+    return Array.from({ length: cnt }, (_, i) => ({ x: x0 + i * (dw + F.gap) * n, y: S.y0 + F.top * n, w: dw * n, h: F.h * n, dw }));
 }
 /** The bar's colour state: green, yellow below 50 %, red below 25 %. */
 export const foeState = (ratio: number) => (ratio < 0.25 ? "low" : ratio < 0.5 ? "mid" : "ok");
-const FOE_GRAD = { ok: "linear-gradient(90deg, var(--c-hp-a), var(--c-hp-b))", mid: "linear-gradient(90deg, var(--c-foe-mid-a), var(--c-foe-mid-b))", low: "linear-gradient(90deg, var(--c-foe-low-a), var(--c-foe-low-b))" };
 
-/** The turn arc (top right): who acts now (biggest, the bottom of the arc), then who follows. `now` = "player" | "enemy"; three nodes: now, the other, and the next round's first. Pure. */
-export function turnArc(S: { x1: number; x0: number; y0: number; }, now: string, pName: unknown, eName: string) {
-    const W = S.x1 - S.x0, k = Math.max(0.6, Math.min(1, W / 240)), other = now === "enemy" ? "player" : "enemy";
-    const seq = [now, other, now], turns = ["now", "next", "later"], rad = [6.4, 4.6, 3.5].map((r) => r * k);
-    const yBase = S.y0 + CAP.top + 5 + rad[0]! * 2 * 0 + 28 * k, cx = S.x1 - 4 - 8.2 * k;
-    return seq.map((side, i) => {
-        const r = rad[i], y = yBase - [0, 12.5, 21.5][i]! * k, x = cx - [0, 1.8, -0.4][i]! * k;
-        const name = side === "enemy" ? eName : pName;
-        return { side, turn: turns[i], letter: String(name ?? "?").trim().charAt(0).toUpperCase() || "?", rect: { x: x - r!, y: y - r!, w: 2 * r!, h: 2 * r! } };
-    });
+/** The turn spine (top right): who acts now (the biggest node, at the bottom), then who follows, then the next round's first. `now` = "player" | "enemy". Top to bottom. Pure. */
+export function turnSpine(S: { x1: number; x0: number; y0: number; y1: number; }, now: string, pName: unknown, eName: string) {
+    const n = designUnit(S), P = HUD_DESIGN.spine, other = now === "enemy" ? "player" : "enemy";
+    const seq = [now, other, now], turns = ["now", "next", "later"];
+    const letter = (side: string) => String((side === "enemy" ? eName : pName) ?? "?").trim().charAt(0).toUpperCase() || "?";
+    const nodes = seq.map((side, i) => ({ side, turn: turns[i] ?? "now", letter: letter(side) })).reverse();
+    return { rect: { x: S.x1 - (P.right + P.w) * n, y: S.y0 + P.top * n, w: P.w * n, h: P.h * n }, nodes };
+}
+/** The top-left plate's box: left of the enemy plate on a wide stage, under it on a narrow one (a phone). */
+export function tlLayout(S: { x1: number; x0: number; y0: number; y1: number; }, foe: { x: number; w: number; }, mode: string) {
+    const n = designUnit(S), T = HUD_DESIGN.tl, Wd = (S.x1 - S.x0) / n, narrow = Wd < T.narrowW, F = HUD_DESIGN.foe;
+    const x = S.x0 + T.left * n, cap = (mode === "tech" || mode === "desc" ? T.tech : T.status) * n;
+    const room = narrow ? (Wd - T.left - 2 * HUD_DESIGN.spine.right - HUD_DESIGN.spine.w) * n : foe.x - T.gap * n - x;
+    const y = narrow ? S.y0 + (F.top + F.h + 10) * n : S.y0 + (mode === "ambush" ? T.topAmbush : T.top) * n;
+    return { x, y, w: Math.max(40 * n, Math.min(cap, room)), h: (mode === "tech" ? T.hTech : T.hStatus) * n };
 }
 /** A counter blow named in the full message line ("<Name> countered for N damage!"): the pop lands on the side opposite the one that countered. */
 export function classifyCounter(line: unknown, who: { player: string; enemy: string; actor: string; }, note: UiBattleHit | null | undefined): UiPopClass | null {
@@ -121,22 +120,6 @@ export function classifyPop(line: unknown, who: { player: string; enemy: string;
     }
     return null;
 }
-/** A slim caption: the text wrapped to the width (at most 3 lines, the size steps down for long text), a thin cyan tick at the left. Native units. */
-function captionLines(text: string, x: number, y: number, w: number) {
-    if (!text) return [];
-    const wrap = (size: number) => {
-        const per = Math.max(8, Math.floor(w / (size / 3 * 0.5))), words = text.split(" "), lines: string[] = [];
-        let cur = "";
-        for (const wd of words) { if (cur && (cur + " " + wd).length > per) { lines.push(cur); cur = wd; } else cur = cur ? cur + " " + wd : wd; }
-        if (cur) lines.push(cur);
-        return lines;
-    };
-    let size = CAP.sizeDp, lines = wrap(size);
-    while (lines.length > 3 && size > 17) { size -= 3; lines = wrap(size); }
-    const line = Math.round(size * CAP.lineDp / CAP.sizeDp), h = N(line), out: UiPart[] = [plate("cap.tick", "capTick", { x: x - 4, y: y + 0.5, w: 1.4, h: h * lines.length - 1 }, ID, { shape: "key", edge: "var(--c-cyan)", body: null, shadow: 0, layer: "over" })];
-    lines.forEach((t, i) => out.push(textPart(`cap.l${i}`, "body", t, { x, y: y + i * h, w, h }, size, line, { color: "#eef4ff", maxDp: Math.round(w * 3), spacing: 0, cls: "uic-cap" })));
-    return out;
-}
 const inside = (r: UiRect, x: number, y: number) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
 /** The centre of a run's glyph row (native text rows are 9 high). */
 const runAt = (m: UiRun) => ({ x: (m.right != null ? m.right - (m.w ?? 0) / 2 : m.x + (m.w ?? 0) / 2), y: m.y + 4.5 });
@@ -154,9 +137,9 @@ function take(runs: UiRun[], used: Set<unknown>, r: UiRect) {
     return got;
 }
 
-/** A row label (Russo 28 / 51, or the given sizes) at native x, filling the row's height. */
-const rowLabel = (key: string, m: UiRun, x: number, row: UiRect, right: number, rel: UiMatrix | undefined, on: boolean, o: UiTextOpts = {}) => textPart(key, "label", m.text,
-    applyRel({ x, y: row.y + row.h / 2 - N(o.lineDp ?? BATTLE.labelLineDp) / 2, w: Math.max(8, right - x), h: N(o.lineDp ?? BATTLE.labelLineDp) }, rel!),
+/** A row label (Oxanium 28 / 51, or the given sizes) at native x, filling the row's height. */
+const rowLabel = (key: string, m: UiRun, x: number, row: UiRect, right: number, rel: UiMatrix, on: boolean, o: UiTextOpts = {}) => textPart(key, "label", m.text,
+    relRect(rel)(x, row.y + row.h / 2 - N(o.lineDp ?? BATTLE.labelLineDp) / 2, Math.max(8, right - x), N(o.lineDp ?? BATTLE.labelLineDp)),
     o.sizeDp ?? BATTLE.labelDp, o.lineDp ?? BATTLE.labelLineDp, { color: on ? "var(--c-orange-ink)" : (m.face ?? null), rel, maxDp: Math.max(24, Math.round((right - x) * 3)) });
 
 const isNumRun = (m: UiRun) => /^[0-9/]+$/.test(String(m.text).trim());
@@ -191,20 +174,19 @@ export function composeBattle({ parts, runs, stage }: UiReportContext, cfg: { st
     const ringRight = lay ? lay.main.x + lay.main.w + 4 : 0;
     const arcList = !!data && !fullScreen && parts.some((p) => p.part === "listWin" || p.part === "tagRow");
     const listRows: UiDockListRow[] = [];
+    const tagRowY = new Map<UiDockListRow, number>();       // the Tag rows' game y: the game draws them in any order, the list reads top to bottom
     const pager = runs.some((m) => PAGE_KEY.test(String(m.text).trim()));
     const foeList = !data ? [] : (data.foes ?? (data.enemy ? [data.enemy] : []));        // ONE data shape, N bars
     const foeBox = foeLayout(S, foeList.length || 1);
-    const narrowS = S.x1 - S.x0 < FOE.narrowW;
-    // the caption / hit-banner box: top left, up to the enemy block (a narrow stage puts it under the block)
-    const callout = data ? (narrowS ? { x: S.x0 + CAP.inX, y: S.y0 + CAP.top + FOE.blockH, w: S.x1 - S.x0 - 2 * CAP.inX - FOE.arcW } : { x: S.x0 + CAP.inX, y: S.y0 + CAP.top, w: foeBox[0]!.x - CAP.gap - (S.x0 + CAP.inX) }) : null;
+    const desc = { text: "", el: "" };       // the list's description (top left) and the focused row's element
     const enemyPips: UiClaimedPart[] = [];
     const actor = !data ? null : (data.st === 6 ? "enemy" : [2, 3, 4, 5, 11, 13, 15].includes(data.st) ? "player" : null);
     // keep clear of the ring: a plate that would start inside it starts right of it
-    const clear = (r: UiRect): UiRect => (lay && r.x < ringRight ? { ...r, x: ringRight, w: Math.max(8, r.w - (ringRight - r.x)) } : r);
+    const clear = (r: UiRect): UiRect => (lay && !fullScreen && r.x < ringRight ? { ...r, x: ringRight, w: Math.max(8, r.w - (ringRight - r.x)) } : r);
     const focus = parts.filter((p) => p.part === "focus").map((p) => ({ p, at: { x: p.x + p.w / 2, y: p.y + p.h / 2 }, hit: false }));
     const isOn = (r: UiRect) => { let on = false; for (const f of focus) if (inside(r, f.at.x, f.at.y)) { f.hit = true; on = true; } return on; };
     const tracks: Record<string, UiRect> = {};
-    let heldBar: UiClaimedPart | null = null, banner = null as string | null, counterLine = null as string | null;
+    let banner = null as string | null, counterLine = null as string | null;
 
     // the page keys (L1 / R1 under a list or a stat panel) are chips wherever they are drawn
     runs.forEach((m, i) => {
@@ -216,18 +198,29 @@ export function composeBattle({ parts, runs, stage }: UiReportContext, cfg: { st
         out.push(textPart(`page${i}.t`, "label", m.text, { x: m.x - 2, y: m.y - 1, w, h: 11 }, 16, 33, { align: "center", spacing: 0 }));
     });
 
-    const cmds: { p: UiClaimedPart; r: UiRect; on: boolean; k: string; rel: UiMatrix | undefined; }[] = [];
-    const oldRow = (p: UiClaimedPart, r: UiRect, on: boolean, k: string, rel: UiMatrix | undefined) => {
-        const R = (q: UiRect) => applyRel(q, rel!);
-        const row = { x: r.x, y: r.y, w: r.w, h: BATTLE.rowH };
-        keyBox(`${k}.key`, R({ x: r.x, y: r.y, w: BATTLE.keyW, h: BATTLE.rowH }), on, rel, out);
-        const px = r.x + BATTLE.plateIn + (on ? BATTLE.plateOn : 0), pw = r.w - 18;
-        out.push(plate(`${k}.plate`, "cmdRow", R({ x: px, y: r.y, w: pw, h: BATTLE.rowH }), rel, { shape: on ? "rowSrSolid" : "rowSr", edge: on ? "var(--c-orange)" : HUD.edge, body: on ? null : HUD.body, shadow: 6 }));
-        if (on) out.push(rowChevron(`${k}.chev`, px + BATTLE.chevIn, r.y + BATTLE.chevDown, rel));
-        take(runs, used, r).forEach((m, j) => out.push(rowLabel(`${k}.l${j}`, m, px + (on ? BATTLE.labelOn : BATTLE.labelIn), row, px + pw - N(20), rel, on)));
+    const cmds: { p: UiClaimedPart; r: UiRect; pr: UiRect; on: boolean; k: string; rel: UiMatrix | undefined; }[] = [];
+    // KP-2: the command / form row is the kit's blade row (plain "row", focused "bl" with the one focus mark); no C8 key box or chevron.
+    // `rawR` finds the game's runs (native); `plate` is that row's own box already through the clip's matrix (the fold still rides it).
+    const kitRow = (rawR: UiRect, plate: UiRect, on: boolean, k: string, rel: UiMatrix | undefined) => {
+        const row = { x: rawR.x, y: rawR.y, w: rawR.w, h: BATTLE.rowH };
+        const px = rawR.x + BATTLE.plateIn + (on ? BATTLE.plateOn : 0), pw = rawR.w - 18;
+        out.push({ ...rowPlate(`${k}.plate`, plate, on, rel, "cmdRow", HUD.edge), focus: on });
+        take(runs, used, rawR).forEach((m, j) => out.push(rowLabel(`${k}.l${j}`, m, px + (on ? BATTLE.labelOn : BATTLE.labelIn), row, px + pw - N(20), rel, on)));
+    };
+    const rowPlateRect = (r: UiRect, on: boolean): UiRect => ({ x: r.x + BATTLE.plateIn + (on ? BATTLE.plateOn : 0), y: r.y, w: r.w - 18, h: BATTLE.rowH });
+    // KP-8: a picker's selector key is the kit keycap (key body, sky hairline; the picked row's key is lit, never focused: the row owns the mark).
+    const keycapPart = (key: string, rect: UiRect, on: boolean, rel: UiMatrix | undefined) => {
+        out.push(plate(key, "keycap", rect, rel, { shape: "key", underEdge: "all", edge: on ? "var(--c-focus)" : FAMILY_C.keyEdge, body: on ? FAMILY_C.slotOn : FAMILY_C.keyBody, shadow: 0 }));
+    };
+    // KP-5: a picker's HP / MP track; the ratio comes from the game's own "HP cur/max" runs, never stored in a model.
+    const statRatio = (list: UiRun[], label: string): number | null => {
+        const text = list.map((m) => String(m.text)).join(" ").replace(/\s+/g, " ");
+        const hit = new RegExp(`${label}\\s*([0-9]+)\\s*\\/\\s*([0-9]+)`, "i").exec(text);
+        const max = hit ? Number(hit[2]) : 0;
+        return hit && max > 0 ? Math.max(0, Math.min(1, Number(hit[1]) / max)) : null;
     };
     parts.forEach((p, i) => {
-        const rel = p.rel ?? ID, R = (r: UiRect) => applyRel(r, rel), k = `b${i}`;
+        const rel = p.rel ?? ID, R = (r: UiRect) => relRect(rel)(r.x, r.y, r.w, r.h), k = `b${i}`;
         switch (p.part) {
         case "battleData": break;
         case "hudPlate": {
@@ -237,7 +230,7 @@ export function composeBattle({ parts, runs, stage }: UiReportContext, cfg: { st
                 take(runs, used, { x: r.x, y: r.y, w: r.w, h: r.h });
                 break;
             }
-            if (callout) {                      // the enemy is a thin callout (name, LV, HP line), never a plate or a ring
+            if (data) {                         // the enemy is the plate at the top centre (foePart), never a window or a ring
                 take(runs, used, { x: r.x, y: r.y, w: r.w, h: r.h });
                 break;
             }
@@ -261,16 +254,17 @@ export function composeBattle({ parts, runs, stage }: UiReportContext, cfg: { st
         case "hpBar": {
             const side = p.side === "enemy" ? "enemy" : "player";
             if (side === "player") break;          // the ring's HP arc
-            if (callout) { heldBar = p; break; }
+            if (data) break;
             const t = tracks[side] ?? raw(p);
             const ratio = (p as unknown as UiHpBarHook).full > 0 ? p.w / (p as unknown as UiHpBarHook).full : 1;      // ETS item 9: the hook part carries the bar's full width as `full`
             const [a, b] = (p as unknown as UiHpBarHook).colors ?? ["var(--c-hp)", "var(--c-hp)"];
-            out.push(hudBar(`hud.${side}.bar`, t, ratio, `linear-gradient(90deg, ${a}, ${b})`, rel, side === "enemy" ? "rtl" : "ltr"));
+            // KP-5: the kit bar (recessed trough, the game's ratio, the enemy keeps its right end), not the C8 hudBar helper.
+            out.push({ key: `hud.${side}.bar`, kind: "bar", part: "hpBar", layer: "over", rect: R(t), ratio, track: "var(--c-track)", color: `linear-gradient(90deg, ${a}, ${b})`, slant: 12, dir: side === "enemy" ? "rtl" : "ltr", sx: rel.a, sy: rel.d });
             break;
         }
         case "pip": {
             if (raw(p).x > 160) break;             // the player's party markers are the small rings
-            if (callout) { enemyPips.push(p); break; }
+            if (data) { enemyPips.push(p); break; }
             const r = raw(p), state = p.base! & 3, active = p.base! < 0x3c;
             const base = active ? HUD.edge : "var(--c-pip-off)";
             const c = state ? (active ? PIP[state] : `color-mix(in srgb, ${PIP[state]} 60%, var(--c-hud-body))`) : base;
@@ -287,8 +281,8 @@ export function composeBattle({ parts, runs, stage }: UiReportContext, cfg: { st
         }
         case "cmdRow": {
             const r = raw(p), on = isOn(r);
-            if (p.base === 34) { cmds.push({ p, r, on, k, rel }); break; }       // the six commands: the dock, once the ring is known (below)
-            oldRow(p, r, on, k, rel);
+            if (p.base === 34) { cmds.push({ p, r, pr: R(rowPlateRect(r, on)), on, k, rel }); break; }       // the six commands: the dock, once the ring is known (below)
+            kitRow(r, R(rowPlateRect(r, on)), on, k, rel);
             break;
         }
         case "tagRow": {
@@ -298,17 +292,25 @@ export function composeBattle({ parts, runs, stage }: UiReportContext, cfg: { st
             if (arcList) {
                 const nm = take(runs, used, { x: r.x, y: r.y, w: 86, h: BATTLE.rowH }).map((m) => m.text).join(" ").trim();
                 const nums = joinNumbers(take(runs, used, { x: r.x + 86, y: r.y, w: Math.max(8, r.w - 86), h: r.h })).map((m) => String(m.text).trim().replace(/^[A-Z]+/, ""));
-                if (nm) listRows.push({ t: nm, chip: nums[1] ?? "", r: nums[0] ?? "", on });
+                // the mock's Tag row: the name and LV on the left, the partner's HP (or KO) on the right, from the owner's own numbers for that partner
+                const who = (data?.others ?? []).find((q) => String(q.name ?? "").trim() === nm);
+                if (nm) {
+                    const tagListRow: UiDockListRow = { t: nm, chip: who && who.level != null && String(who.level) !== "" ? `LV ${who.level}` : "", r: who ? (who.hp > 0 ? `${Math.round(who.hp)} HP` : "KO") : (nums[0] ?? ""), on };
+                    tagRowY.set(tagListRow, r.y);
+                    listRows.push(tagListRow);
+                }
                 break;
             }
-            keyBox(`${k}.key`, R({ x: r.x, y: r.y, w: BATTLE.keyW, h: BATTLE.rowH }), on, rel, out);
+            keycapPart(`${k}.key`, R({ x: r.x, y: r.y, w: BATTLE.keyW, h: BATTLE.rowH }), on, rel);
             const px = r.x + BATTLE.plateIn, pw = 68;
-            out.push(plate(`${k}.plate`, "tagRow", R({ x: px, y: r.y, w: pw, h: BATTLE.rowH }), rel, { shape: on ? "rowSrSolid" : "rowSr", edge: on ? "var(--c-orange)" : HUD.edge, body: on ? null : HUD.body, shadow: 6 }));
-            if (on) out.push(rowChevron(`${k}.chev`, px + BATTLE.chevIn, r.y + BATTLE.chevDown, rel));
+            out.push({ ...rowPlate(`${k}.plate`, R({ x: px, y: r.y, w: pw, h: BATTLE.rowH }), on, rel, "tagRow", HUD.edge), focus: on });
             take(runs, used, { x: r.x, y: r.y, w: 86, h: BATTLE.rowH }).forEach((m, j) => out.push(rowLabel(`${k}.l${j}`, m, px + (on ? BATTLE.labelOn : BATTLE.labelIn), row, px + pw - N(24), rel, on)));
             const box = { x: r.x + 86, y: r.y, w: Math.max(8, r.w - 86), h: r.h };
-            out.push(plate(`${k}.box`, "tagStats", R(box), rel, { shape: "chip", edge: on ? "var(--c-orange)" : HUD.edge, body: HUD.body, shadow: 4 }));
-            boxRuns(`${k}.box`, take(runs, used, box), rel, out);
+            const stat = take(runs, used, box), hpRatio = statRatio(stat, "HP"), mpRatio = statRatio(stat, "MP"), barX = box.x + 2, barW = Math.max(8, box.w - 4);
+            // KP-5: the partner's HP and MP tracks under their game-drawn number rows (no C8 chip box, no C8 key box above).
+            if (hpRatio != null) out.push({ key: `${k}.hp`, kind: "bar", part: "tagHp", layer: "over", rect: R({ x: barX, y: box.y + 10, w: barW, h: Math.max(2, Math.round(N(12))) }), ratio: hpRatio, track: "var(--c-track)", color: "var(--c-hp)", slant: 6, sx: rel.a, sy: rel.d });
+            if (mpRatio != null) out.push({ key: `${k}.mp`, kind: "bar", part: "tagMp", layer: "over", rect: R({ x: barX, y: box.y + 24, w: barW, h: Math.max(2, Math.round(N(9))) }), ratio: mpRatio, track: "var(--c-track)", color: "var(--c-mpbar)", slant: 6, sx: rel.a, sy: rel.d });
+            boxRuns(`${k}.box`, stat, rel, out);
             break;
         }
         case "listWin": {
@@ -332,9 +334,9 @@ export function composeBattle({ parts, runs, stage }: UiReportContext, cfg: { st
             boxes.forEach((b, j) => {
                 const bx = p.x + b.x, row = { x: bx, y: p.y + b.y - 1, w: lineEnd - bx, h: 13 };
                 const on = isOn(row);
-                keyBox(`${k}.r${j}.key`, R({ x: bx, y: row.y, w: 12, h: row.h }), on, rel, out);
+                keycapPart(`${k}.r${j}.key`, R({ x: bx, y: row.y, w: 12, h: row.h }), on, rel);
                 const plateR = { x: bx + 14, y: row.y, w: Math.max(8, lineEnd - bx - 14), h: row.h };
-                out.push(rowPlate(`${k}.r${j}`, R(plateR), on, rel, "listRow", HUD.edge));
+                out.push({ ...rowPlate(`${k}.r${j}`, R(plateR), on, rel, "listRow", HUD.edge), focus: on });
                 take(runs, used, { x: bx, y: row.y, w: r.x + r.w - bx, h: row.h }).forEach((m, q) => out.push(m.right != null || m.kind === 3
                     ? runText(m, `${k}.r${j}.t${q}`, rel, on ? { color: "var(--c-orange-ink)" } : {})
                     : rowLabel(`${k}.r${j}.t${q}`, m, m.x, row, plateR.x + plateR.w - 2, rel, on, { sizeDp: 24, lineDp: 36 })));
@@ -364,9 +366,9 @@ export function composeBattle({ parts, runs, stage }: UiReportContext, cfg: { st
             break;
         }
         case "strip": {
-            // the DNA species strip: a row plate with the species name
+            // the DNA species strip: the kit's blade row with the species name (plain or the one focus look)
             const r = raw(p), on = isOn(r), row = { x: r.x, y: r.y, w: r.w, h: BATTLE.rowH };
-            out.push(plate(`${k}.plate`, "strip", R({ x: r.x, y: r.y, w: r.w, h: BATTLE.rowH }), rel, { shape: on ? "rowSrSolid" : "rowSr", edge: on ? "var(--c-orange)" : HUD.edge, body: on ? null : HUD.body, shadow: 6 }));
+            out.push({ ...rowPlate(`${k}.plate`, R({ x: r.x, y: r.y, w: r.w, h: BATTLE.rowH }), on, rel, "strip", HUD.edge), focus: on });
             take(runs, used, r).forEach((m, j) => out.push(rowLabel(`${k}.l${j}`, m, r.x + BATTLE.labelIn, row, r.x + r.w - N(24), rel, on)));
             break;
         }
@@ -378,10 +380,10 @@ export function composeBattle({ parts, runs, stage }: UiReportContext, cfg: { st
             if (data && ![2, 3, 4, 11, 13, 15].includes(data.st) && /countered for/i.test(text)) counterLine = text;
             const shown = counterLine ? text.replace(/\s*[^!]*countered[^!]*!\s*$/i, "").trim() || text : text;      // the counter sentence is its own pop: the banner keeps the blow only
             if (data && ![2, 3, 4, 11, 13, 15].includes(data.st) && text && text.length <= 72) { banner = shown; break; }      // an action line = the hit banner
-            if (arcList && callout) {
-                // the list's description is a slim caption at the top of the stage, left of the enemy callout (no box, no MP plate: the cost is on the row)
+            if (arcList && data) {
+                // the list's description is the plate at the top left (tlPart; no box, no MP plate: the cost is on the row)
                 const full = got.filter((m) => m.kind === 1 && m.right == null && String(m.text).trim() !== "MP").sort((a, b) => a.y - b.y || a.x - b.x).map((m) => String(m.text).trim()).filter(Boolean).join(" ").replace(/\s+/g, " ");
-                captionLines(full, callout.x, callout.y, callout.w).forEach((c) => out.push(c));
+                desc.text = full;
                 break;
             }
             const r = clear(r0);
@@ -393,66 +395,65 @@ export function composeBattle({ parts, runs, stage }: UiReportContext, cfg: { st
         }
     });
 
-    // the command menu: with the ring present the six words ride the arc around it and the focused one docks beside it (parts.js fillDock);
+    // the command menu: with the ring present the six words ride the wheel (blades on the rail, the focused one amber at the middle, parts: hudparts.js fillDock);
     // without a ring (no battleData) or with a seventh row it stays the game's list of plates
     cmds.sort((a, b) => a.r.y - b.r.y);                   // the game may draw them in any order: slot i = the i-th row from the top
-    const dockOn = !!data && !fullScreen && cmds.length > 0 && cmds.length <= 6;
+    const dockOn = !!data && !!lay && !fullScreen && cmds.length > 0 && cmds.length <= 6;
     const TITLE: Record<string, string> = { 3: "TECH", 4: "ITEM", 11: "TAG", 13: "DV", 15: "DNA" };
     let spend: number | null = null;
-    if (dockOn) {
+    if (dockOn && data && lay) {
         const words = cmds.map((c) => take(runs, used, c.r).map((m) => m.text).join(" "));
         const at = cmds.findIndex((c) => c.on);
-        out.push(dockPart("dock.cmd", S, { cx: lay!.main.cx, cy: lay!.main.cy, R: lay!.main.R }, words, at));
-    } else if (arcList && listRows.length) {
-        const rows = listRows.slice(0, 6), at = rows.findIndex((c) => c.on);
-        out.push(dockPart("dock.list", S, { cx: lay!.main.cx, cy: lay!.main.cy, R: lay!.main.R }, rows.map((c) => c.t), at, { rows, title: TITLE[data.st] ?? "", pager }));
-        if (at >= 0 && rows[at]!.cost! > 0) spend = rows[at]!.cost!;
-    } else cmds.forEach((c) => oldRow(c.p, c.r, c.on, c.k, c.rel));
+        out.push(dockPart("dock.cmd", S, lay.nav, words, at, { dvPct: Math.floor(frac(data.gauge, data.maxGauge ?? 1000) * 100) }));
+    } else if (arcList && listRows.length && data && lay) {
+        if (tagRowY.size) listRows.sort((a, b) => (tagRowY.get(a) ?? 0) - (tagRowY.get(b) ?? 0));
+        const rows = listRows.slice(0, 6), at = rows.findIndex((c) => c.on), hit = at >= 0 ? rows[at] : undefined;
+        const title = TITLE[data.st] ?? "", top = title === "TECH" ? (data.techTop ?? 0) : title === "ITEM" ? (data.itemTop ?? 0) : 0;
+        const total = title === "TECH" ? data.techs?.length : title === "ITEM" ? data.items?.length : rows.length;
+        out.push(dockPart("dock.list", S, lay.nav, rows.map((c) => c.t), at, { rows, title, pager, idx: top + Math.max(0, at), total: total ?? rows.length }));
+        if (hit && (hit.cost ?? 0) > 0) spend = hit.cost ?? null;
+        desc.el = hit?.el ?? "";
+    } else cmds.forEach((c) => kitRow(c.r, c.pr, c.on, c.k, c.rel));
     if (data) {
+        // the party dials' one tilted plane: the mock's section is the 308 x 356 box whose centre sits (+31, -67) design px from the main dial's centre; the depths are the mock's translateZ
+        const tiltAt = (z: number): UiDialTilt => ({ cx: lay!.main.cx + 31 * lay!.n, cy: lay!.main.cy - 67 * lay!.n, z, n: lay!.n });
         const one = (key: string, variant: UiRingVariant, rect: { x: number; y: number; w: number; h: number; cx: number; cy: number; R: number; } | undefined, v: UiRingValues, menu: boolean | undefined, o: UiRingOpts = {}) => { out.push(ringPart(key, rect, variant, v, menu, o), ...ringTexts(key, rect!, variant, v, o)); };
         if (!fullScreen) {
-            one("ring.main", "main", lay!.main, data, dockOn || (arcList && listRows.length > 0), { act: actor === "player", mpPrev: spend, real: data.hpReal, eReal: data.eHpReal });
-            (data.others ?? []).slice(0, 2).forEach((o, i: number) => one(`ring.o${i + 1}`, "mini", lay!.others[i], o, false));
+            // the ambient glow + dark anchor behind the whole left HUD (the mock's 560 x 470 design box, offset (-76, -184) from the main dial's box): under every dial and the wheel
+            const gf = lay!.main.w / 222;      // 222 = the mock's dial size the glow box is measured in (hudparts RING_SHAPE.main.size)
+            out.push({ key: "ring.glow", kind: "wash", part: "glow", layer: "under", cls: "uic-glow-stage", rect: { x: lay!.main.x - 76 * gf, y: lay!.main.y - 184 * gf, w: 560 * gf, h: 470 * gf }, sx: 1, sy: 1 });
+            one("ring.main", "main", lay!.main, data, dockOn || (arcList && listRows.length > 0), { act: actor === "player", struts: (data.others ?? []).slice(0, 2).map((_, i) => { const q = lay!.others[i]!; return { x: +((q.cx - lay!.main.cx) / lay!.n).toFixed(1), y: +((q.cy - lay!.main.cy) / lay!.n).toFixed(1), r: +(q.R / lay!.n).toFixed(1) }; }), mpPrev: spend, real: data.hpReal, eReal: data.eHpReal, tilt: tiltAt(24) });
+            (data.others ?? []).slice(0, 2).forEach((o, i: number) => one(`ring.o${i + 1}`, "mini", lay!.others[i], o, false, { tilt: tiltAt(i === 0 ? -32 : -48) }));
         }
         if (actor === "player" && !fullScreen) out.push({ ...triangle("act.player", lay!.main.cx, lay!.main.y + lay!.main.h + 3, "up", ID, "var(--c-cyan)"), nb: true });      // nb: a marker in the side area never bleeds to the screen edge
-        // the enemy block at the top centre: the name with a small LV over a thin HP bar (green, yellow below 50 %, red below 25 %), no number; the team's pips under it. N foes = N bars side by side.
+        // the enemy plate at the top centre (hud-EnemyTargetHUD): a rose flag, the name, its HP over the maximum (the game's own numbers), the LV in gold, the
+        // segmented HP bar whose drained part holds amber for a moment (the ghost). N foes = N plates side by side.
         const hot = actor === "enemy", eN = String(foeList[0]?.name ?? "");
+        const pips = enemyPips.sort((a, b) => raw(a).x - raw(b).x).map((p) => ({ state: (p.base ?? 0) & 3, active: (p.base ?? 0) < 0x3c }));
         foeList.forEach((f, i) => {
-            const B = foeBox[i]!;
-            out.push(textPart(`foe${i}.name`, "label", String(f.name ?? ""), { x: B.x, y: B.y, w: Math.max(8, B.w - 26), h: FOE.nameH }, 21, 27, { color: hot ? "var(--c-hot-ink)" : "#fff", maxDp: Math.round((B.w - 26) * 3), spacing: 0 }));
-            out.push(textPart(`foe${i}.lv`, "number", `LV ${f.level ?? ""}`, { x: B.x + B.w - 24, y: B.y + 1.5, w: 24, h: 7 }, 15, 21, { color: "var(--c-num)", align: "right", maxDp: 72 }));
-            if (f.maxHp > 0) {
-                const ratio = Math.max(0, Math.min(1, f.hp / f.maxHp)), st = foeState(ratio);
-                out.push({ ...hudBar(`foe${i}.bar`, { x: B.x, y: B.y + FOE.barDy, w: B.w, h: FOE.barH }, ratio, FOE_GRAD[st], ID, "ltr"), state: st });
-            }
+            const B = foeBox[i], maxHp = Number(f.maxHp ?? 0), hp = Math.max(0, Number(f.hp ?? 0));
+            if (!B) return;
+            const ratio = maxHp > 0 ? Math.max(0, Math.min(1, hp / maxHp)) : 0;
+            out.push(foePart(`foe${i}`, { x: B.x, y: B.y, w: B.w, h: B.h }, { name: String(f.name ?? ""), level: `LV ${f.level ?? ""}`, hp, maxHp, ratio, state: foeState(ratio), dw: B.dw, hot, pips: i === 0 ? pips : [] }));
         });
-        enemyPips.sort((a, b) => raw(a).x - raw(b).x).forEach((p, i) => {
-            const state = p.base! & 3, active = p.base! < 0x3c, c = state ? (active ? PIP[state] : `color-mix(in srgb, ${PIP[state]} 60%, var(--c-hud-body))`) : (active ? HUD.edge : "var(--c-pip-off)");
-            out.push(plate(`foe0.pip${i}`, "pip", { x: foeBox[0]!.x + i * 8, y: foeBox[0]!.y + FOE.pipDy, w: 6, h: FOE.pipH }, ID, { shape: "key", edge: c, body: null, shadow: 0, layer: "over" }));
-        });
-        // who acts: the turn arc at the top right (read-only: the game's state and the side it opens with)
+        // who acts: the turn spine at the top right (read-only: the game's state and the side it opens with)
         const bannerNow = banner && eN && banner.startsWith(eN + " ") ? "enemy" : null;
-        turnArc(S, actor ?? bannerNow ?? (data.pFirst === false ? "enemy" : "player"), data.name, eN).forEach((n, i) => out.push(turnNode(`turn${i}`, n.rect, n)));
-        // the hit banner: who acts (small), the move (big, slanted), then the damage line; the number pops at the target
-        if (banner) {
-            const x0 = callout!.x, y0 = callout!.y, w = Math.max(24, callout!.w - 6);
-            // "<Name> uses <Move> [element]! N damage!" | "<Name> attacks! N damage!" | "<Name> <Move>!" | "<Name> N damage!" | any other line
-            const m = banner.match(/^(.+?) (attacks|uses) ?(.*?)!\s*(.*)$/i);
-            const named = [data.name, eN].filter(Boolean).find((nm) => banner!.startsWith(nm + " "));
-            const who = m ? `${m[1]} ${m[2]}`.toUpperCase() : named ? named.toUpperCase() : "";
-            const title = m ? (m[2]!.toLowerCase() === "uses" ? m[3]!.replace(/\s*[\[(].*$/, "") : "Fight") : named ? banner.slice(named.length + 1) : banner, rest = m ? m[4]! : "";
-            const big0 = title.length <= 18 ? 40 : title.length <= 30 ? 32 : 26, big = Math.max(18, Math.min(big0, Math.floor(w * 3 / (Math.max(1, title.length) * 0.58)))), bh = N(big * 1.25);       // never wider than the box
-            if (who) out.push(textPart("hit.who", "label", who, { x: x0, y: y0, w, h: 7 }, 16, 21, { color: "var(--c-cyan)", spacing: 6, maxDp: w * 3, cls: "uic-hit-who" }));
-            const dmgOnly = /^\d+\s*damage/i.test(title.trim());          // the number is the pop's: the banner keeps only who + what
-            if (!dmgOnly) out.push(textPart("hit.title", "label", title, { x: x0, y: y0 + 7, w, h: bh }, big, Math.round(big * 1.25), { color: "#fff", spacing: 0, maxDp: w * 3, cls: "uic-hit-title" }));
-            if (!dmgOnly) out.push(plate("hit.line", "hitLine", { x: x0, y: y0 + 7 + bh + 0.5, w: Math.min(w, 120), h: 0.8 }, ID, { shape: "key", edge: "var(--c-orange)", body: null, shadow: 0, layer: "over" }));
-            if (rest && !/damage/i.test(rest)) out.push(textPart("hit.rest", "number", rest, { x: x0, y: y0 + 7 + bh + 2, w, h: 10 }, 24, 30, { color: "var(--c-num)", maxDp: w * 3, align: "left" }));
+        const spine = turnSpine(S, actor ?? bannerNow ?? (data.pFirst === false ? "enemy" : "player"), data.name, eN);
+        out.push(spinePart("turn", spine.rect, spine.nodes));
+        // the top-left plate (hud-TopLeft): the list's description over its element crystal, else the game's own line (the opening "Ambush!" is the big banner)
+        const foe0 = foeBox[0] ?? { x: S.x0, w: 0 };
+        if (desc.text) {
+            const mode = desc.el ? "tech" as const : "desc" as const, r = tlLayout(S, foe0, mode);
+            out.push(tlPart("tl", r, mode, desc.text, r.w / lay.n, desc.el));
+        } else if (banner) {
+            const mode = /^\s*ambush\b/i.test(banner) ? "ambush" : "status", r = tlLayout(S, foe0, mode);
+            out.push(tlPart("tl", r, mode, banner, r.w / lay.n));
         }
         // the damage pop: ONE per hit event, typed from the game's own line and the read-only hit note
         const names = { player: String(data.name ?? ""), enemy: eN, actor: actor ?? bannerNow ?? "player" };
         const popRect = (side: string) => {
             if (side === "player") return { x: lay!.main.x + lay!.main.w + 4, y: lay!.main.cy - 26, w: 70, h: 44 };
-            const sw = S.x1 - S.x0, pw = 76, ph = 56, sc = data.eScr, floor = S.y0 + CAP.top + FOE.blockH + 1;
+            const sw = S.x1 - S.x0, pw = 76, ph = 56, sc = data.eScr, floor = (foeBox[0]?.y ?? S.y0) + (foeBox[0]?.h ?? 0) + 1;
             let pr = { x: S.x0 + (sw - pw) / 2, y: floor + 2, w: pw, h: ph };       // without the renderer's projection: under the enemy block
             if (sc && Number.isFinite(sc.x) && Number.isFinite(sc.topY)) {
                 const cx = S.x0 + sc.x * sw, cy = S.y0 + (sc.topY + (sc.footY - sc.topY) * 0.25) * (S.y1 - S.y0);
@@ -467,7 +468,7 @@ export function composeBattle({ parts, runs, stage }: UiReportContext, cfg: { st
         pops.forEach(([key, c]) => out.push(popPart(key, popRect(c!.side), c!.n, c!.side, { kind: c!.kind, tone: c!.tone, tag: c!.tag, status: c!.status, evt: c!.evt })));
     }
     // a marker the game drew where no row is (should not happen): show it as focus corners, so focus is never lost
-    focus.forEach((f, j) => { if (!f.hit) out.push(corners(`focus${j}`, applyRel({ x: f.p.x, y: f.p.y, w: f.p.w, h: f.p.h }, f.p.rel ?? ID))); });
+    focus.forEach((f, j) => { if (!f.hit) out.push(corners(`focus${j}`, relRect(f.p.rel ?? ID)(f.p.x, f.p.y, f.p.w, f.p.h))); });
     restOfRuns(runs, used, ID, out, "bt");
     return out;
 }

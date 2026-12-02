@@ -368,7 +368,7 @@ export function createNativeScreenRenderer(entry: NativeRenderEntry | null | und
                         ctx.scale(d.sx!, d.sy!);
                         ctx.translate(-d.px!, -d.py!);
                     }
-                    if (artHook(ctx, (c) => drawPartnerPicture(c, d.id, d.x, d.y)) || drawPartnerPicture(ctx, d.id, d.x, d.y)) stats.clips += 1;   // look C scope: art canvas
+                    if (artHook(ctx, (c) => drawPartnerPicture(c, d.id, d.x, d.y), { x: d.x, y: d.y, w: 32, h: 32 }) || drawPartnerPicture(ctx, d.id, d.x, d.y)) stats.clips += 1;   // look C scope: art canvas
                     ctx.restore();
                     continue;
                 }

@@ -1,5 +1,8 @@
 /* Look C kit (the menu remaster). Only our own CSS, JS and OFL fonts live in this folder. */
 @import url("tokens.css");
+@import url("kit.css");
+@import url("kit-boxes.css");
+@import url("kit-cards.css");
 @import url("text.css");
 @import url("frame.css");
 @import url("lists.css");

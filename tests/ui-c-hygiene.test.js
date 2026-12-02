@@ -36,19 +36,21 @@ test("the overlay imports only itself: no session, input, state or game module",
     }
 });
 
-test("both fonts are here with their OFL texts", () => {
+test("the vendored faces are here with their OFL texts", () => {
     const names = readdirSync(join(DIR, "fonts"));
-    for (const n of ["RussoOne-Regular.woff2", "ChakraPetch-Medium.woff2", "ChakraPetch-SemiBold.woff2", "ChakraPetch-Bold.woff2", "OFL-RussoOne.txt", "OFL-ChakraPetch.txt"]) {
+    for (const n of ["BarlowSemiCondensed-Bold.woff2", "IBMPlexSans-SemiBold.woff2", "OFL-BarlowSemiCondensed.txt", "OFL-IBMPlexSans.txt"]) {
         assert.ok(names.includes(n), n);
     }
-    for (const n of ["OFL-RussoOne.txt", "OFL-ChakraPetch.txt"]) assert.match(readFileSync(join(DIR, "fonts", n), "utf8"), /SIL OPEN FONT LICENSE Version 1\.1/, n);
+    for (const n of ["OFL-BarlowSemiCondensed.txt", "OFL-IBMPlexSans.txt"]) assert.match(readFileSync(join(DIR, "fonts", n), "utf8"), /SIL OPEN FONT LICENSE Version 1\.1/, n);
     for (const n of names.filter((x) => x.endsWith(".woff2"))) assert.equal(readFileSync(join(DIR, "fonts", n)).subarray(0, 4).toString("latin1"), "wOF2", `${n} is a woff2`);
+    for (const n of names) assert.doesNotMatch(n, /Russo|Chakra/, `${n} is a face the look no longer uses`);
 });
 
 test("the css loads the fonts from local relative files and is linked from index.html", () => {
     const t = readFileSync(join(DIR, "text.css"), "utf8");
-    assert.equal([...t.matchAll(/@font-face/g)].length, 4);
-    assert.equal([...t.matchAll(/font-display:\s*block/g)].length, 4);
+    assert.equal([...t.matchAll(/@font-face/g)].length, 8, "Barlow Semi Condensed 600/700/800 + 700/800 italic, IBM Plex Sans 500/600/700");
+    assert.equal([...t.matchAll(/font-display:\s*block/g)].length, 8);
     for (const m of t.matchAll(/url\("([^"]+)"\)/g)) assert.match(m[1], /^fonts\/[A-Za-z-]+\.woff2$/, m[1]);
+    for (const face of ["Barlow Semi Condensed", "IBM Plex Sans"]) assert.match(t, new RegExp(`font-family: "${face}"`), face);
     assert.match(readFileSync(new URL("../web/index.html", import.meta.url), "utf8"), /<link rel="stylesheet" href="ui-c\/ui-c\.css">/);
 });

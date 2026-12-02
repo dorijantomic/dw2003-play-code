@@ -15,12 +15,12 @@ export const CURSOR_POSES: Readonly<Record<string, Readonly<{ sx: number; sy: nu
 });
 export const isCursorToken = (t: string) => Object.prototype.hasOwnProperty.call(CURSOR_POSES, t);
 
-/** Button badges (the game's [triangle] [circle] [cross] [square] tokens) as a 36 x 36 round badge with the shape inside. */
+/** Concept B crisp white round PlayStation button badges with vivid colored symbols. */
 const BADGES: Readonly<Record<string, string>> = Object.freeze({
-    "[triangle]": `<circle cx="18" cy="18" r="16" fill="#0e3a26" stroke="#3ee08a" stroke-width="2"/><path d="M18 9L27 25H9Z" fill="none" stroke="#3ee08a" stroke-width="3" stroke-linejoin="round"/>`,
-    "[circle]": `<circle cx="18" cy="18" r="16" fill="#3a0e12" stroke="#f05a5a" stroke-width="2"/><circle cx="18" cy="18" r="8" fill="none" stroke="#f05a5a" stroke-width="3"/>`,
-    "[cross]": `<circle cx="18" cy="18" r="16" fill="#0e1e3a" stroke="#5a8af0" stroke-width="2"/><path d="M11 11L25 25M25 11L11 25" fill="none" stroke="#5a8af0" stroke-width="3" stroke-linecap="round"/>`,
-    "[square]": `<circle cx="18" cy="18" r="16" fill="#3a0e30" stroke="#f05ac8" stroke-width="2"/><rect x="11" y="11" width="14" height="14" fill="none" stroke="#f05ac8" stroke-width="3"/>`,
+    "[triangle]": `<circle cx="18" cy="18" r="16" fill="#ffffff" stroke="#16a34a" stroke-width="2.4"/><path d="M18 9L27 25H9Z" fill="none" stroke="#16a34a" stroke-width="3" stroke-linejoin="round"/>`,
+    "[circle]": `<circle cx="18" cy="18" r="16" fill="#ffffff" stroke="#ef4444" stroke-width="2.4"/><circle cx="18" cy="18" r="8" fill="none" stroke="#ef4444" stroke-width="3"/>`,
+    "[cross]": `<circle cx="18" cy="18" r="16" fill="#ffffff" stroke="#2563eb" stroke-width="2.4"/><path d="M11 11L25 25M25 11L11 25" fill="none" stroke="#2563eb" stroke-width="3" stroke-linecap="round"/>`,
+    "[square]": `<circle cx="18" cy="18" r="16" fill="#ffffff" stroke="#ec4899" stroke-width="2.4"/><rect x="11" y="11" width="14" height="14" fill="none" stroke="#ec4899" stroke-width="3"/>`,
 });
 /** SVG for a button token, or null (unknown token: the caller falls back to the old canvas glyph). */
 export const badgeSvg = (tok: string) => (BADGES[tok] ? `<svg aria-hidden="true" width="100%" height="100%" viewBox="0 0 36 36">${BADGES[tok]}</svg>` : null);
@@ -39,3 +39,8 @@ export function splitTokens(text: string) {
     if (last < text.length) out.push({ txt: text.slice(last) });
     return out;
 }
+
+/** Concept B sunflower-yellow triangle cursor (tokens only, SQ-8). */
+export const ORB_SVG = `<svg aria-hidden="true" width="100%" height="100%" viewBox="0 0 40 40" style="display:block;overflow:visible"><polygon points="12,8 34,21 12,34" fill="var(--c-orb-shadow)"/><polygon points="10,6 32,19 10,32" fill="var(--c-orb-hi)" stroke="var(--c-orb-deep)" stroke-width="1.4" stroke-linejoin="round"/></svg>`;
+/** Subtle Concept B accent bracket arc. */
+export const BRACKET_SVG = `<svg aria-hidden="true" width="100%" height="100%" viewBox="0 0 12 72" style="display:block;overflow:visible"><path d="M 7.8 4 A 121.6 121.6 0 0 0 7.8 68" fill="none" stroke="var(--c-bracket-under)" stroke-width="4" stroke-linecap="round"/><path d="M 7.8 4 A 121.6 121.6 0 0 0 7.8 68" fill="none" stroke="var(--c-focus)" stroke-width="2.4" stroke-linecap="round"/></svg>`;

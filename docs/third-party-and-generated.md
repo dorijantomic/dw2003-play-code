@@ -143,14 +143,16 @@ classification rather than a removal.
 
 ### Third-party fonts (menu look C)
 
-Two fonts are shipped, both under the SIL Open Font License 1.1, as local woff2 files in `web/ui-c/fonts/` with their licence texts beside them
-(`OFL-RussoOne.txt`, `OFL-ChakraPetch.txt`). They are the Google Fonts releases converted from TTF to woff2 with `fontTools`, glyph data unchanged
-and no subsetting (Russo One carries the Reserved Font Name "Russo", so it is not modified or renamed).
+Three fonts are shipped, all under the SIL Open Font License 1.1, as local woff2 files in `web/ui-c/fonts/` with their licence texts beside them
+(`OFL-Oxanium.txt`, `OFL-PlusJakartaSans.txt`, `OFL-JetBrainsMono.txt`). Each file is the latin subset served by the Google Fonts css2 API,
+downloaded unmodified: they are variable fonts (`wght` axis) and one file per family covers every weight we use. Nothing is renamed, so a
+Reserved Font Name stays intact, and no Google URL is kept inside the game.
 
-| Font | Files | Used for |
+| Font | File | Used for |
 |---|---|---|
-| Russo One (Jovanny Lemonad) | `RussoOne-Regular.woff2` | labels, titles, big faint words |
-| Chakra Petch (Chakra Petch Project Authors) | `ChakraPetch-Medium.woff2`, `-SemiBold.woff2`, `-Bold.woff2` | body text and numbers |
+| Oxanium (Severin Meyer) | `Oxanium.woff2` | labels, titles, big faint words (600/700/800) |
+| Plus Jakarta Sans (Tokotype) | `PlusJakartaSans.woff2` | body text and captions (500/600) |
+| JetBrains Mono (JetBrains) | `JetBrainsMono.woff2` | numbers, always tabular (600/700) |
 
 `tests/ui-c-hygiene.test.js` keeps `web/ui-c/` to our own css, js, these fonts and their licences (no image, no data URL, no network URL).
 

@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "tolerance": 0.5,
+  "sizes": [
+    "1280x720",
+    "1920x1080",
+    "2576x927",
+    "720x1280"
+  ],
+  "bezel": {
+    "1280x720": {
+      "left": 778,
+      "top": 222,
+      "right": 1090,
+      "bottom": 414,
+      "width": 312,
+      "height": 192
+    },
+    "1920x1080": {
+      "left": 1167,
+      "top": 333,
+      "right": 1635,
+      "bottom": 621,
+      "width": 468,
+      "height": 288
+    },
+    "2576x927": {
+      "left": 1465,
+      "top": 285,
+      "right": 1867,
+      "bottom": 533,
+      "width": 402,
+      "height": 248
+    },
+    "720x1280": {
+      "left": 463,
+      "top": 536,
+      "right": 698,
+      "bottom": 681,
+      "width": 235,
+      "height": 145
+    }
+  }
+}

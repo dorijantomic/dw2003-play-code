@@ -1,15 +1,13 @@
 // web/ui-c/generic.js -- look C kit: the data-driven composer. Claimed clips (claims.js) become plates at their own native rect (the
 // rect is the game's draw position plus the clip's pixel bounds, read from the loaded sheet at run time), every text run becomes DOM
 // text, and an unclaimed clip is art (drawn by the capture scope on the art canvas, never dropped). Pure: parts + runs in, descriptors out.
-import { applyRel } from "./geometry.js";
 import { N, ID, textPart, plate, stripes, typeWord, badgeText, tokenLine } from "./base.js";
+import { clipRect, relRect } from "./kit.js";
 import type { GenericOpts, UiClaimedPart, UiScreenContext, UiTextOpts } from "./types.js";
 import type { UiPart, UiRun } from "./types.js";
 import type { UiMatrix } from "./types.js";
 
-
-/** The native rect of a claimed clip through the matrix of its draw call. */
-export const clipRect = (p: UiClaimedPart) => applyRel({ x: p.x + (p.bx ?? 0), y: p.y + (p.by ?? 0), w: p.w ?? 0, h: p.h ?? 0 }, p.rel);
+export { clipRect };
 
 const KIND_ROLE = (r: UiRun) => (r.kind === 3 ? (r.right != null ? "number" : "label") : "label");
 
@@ -24,9 +22,9 @@ export function runText(r: UiRun, key: string, rel: UiMatrix, o: UiTextOpts = {}
     const lineDp = role === "body" ? sizeDp + 10 : sizeDp + (role === "number" ? 8 : small ? 8 : 12);
     const lineN = lineDp / 3, w = Math.max(r.w ?? 0, 8) * 1.15 + 2;
     const top = r.y + 4.5 - lineN / 2;
-    const right = r.right != null;
+    const right = r.right != null, R = relRect(rel);
     // ETS item 9: `right` is r.right != null, which TS does not carry to the property
-    const rect = o.rect ?? (right ? applyRel({ x: r.right! - w, y: top, w, h: lineN }, rel) : applyRel({ x: r.x, y: top, w, h: lineN }, rel));
+    const rect = o.rect ?? (right ? R(r.right! - w, top, w, lineN) : R(r.x, top, w, lineN));
     return textPart(key, role, r.text, rect, sizeDp, lineDp, { align: right ? "right" : "left", color: o.color ?? r.face ?? (role === "label" && small ? "var(--c-dim-label)" : null), rel, maxDp: o.maxDp ?? (right ? 0 : Math.round(w * 3)) });
 }
 
@@ -46,7 +44,7 @@ export function restOfRuns(runs: UiRun[], used: Set<unknown> | null, rel: UiMatr
 }
 
 /** The plate for a claimed clip. */
-export function platePart(p: UiClaimedPart, i: number | string) {
+export function claimedPlate(p: UiClaimedPart, i: number | string) {
     return plate(`p${i}.${p.pack}.${p.id}`, p.part, clipRect(p), p.rel, { layer: p.layer ?? "under", shape: p.shape ?? "frame", edge: p.edge, body: p.body ?? "var(--c-body)", shadow: p.shadow, underEdge: p.underEdge });
 }
 
@@ -58,16 +56,15 @@ export function composeGeneric({ parts, runs }: UiScreenContext, cfg: GenericOpt
     if (cfg.wash) out.push({ key: "wash", kind: "wash", part: "wash", layer: "under", full: true });
     let i = 0;
     for (const p of parts) {
-        if (p.part === "backdrop") { composeBackdrop(p, cfg, out); continue; }
-        if (p.part === "plate") out.push(platePart(p, i));
+        if (p.part === "backdrop") {
+            // the kit backdrop (KP-17): the diamond field, plus the faint word when the screen asks for it
+            out.push(stripes(p.x));
+            if (cfg.word) { const wx = cfg.wordX ?? 80; out.push(typeWord("backdrop.type", cfg.word, { x: wx, y: cfg.wordY ?? 133, w: Math.max(40, 320 - wx), h: 140 / 3 }, ID, 140, null, false, true)); }
+            continue;
+        }
+        if (p.part === "plate") out.push(claimedPlate(p, i));
         i++;
     }
     restOfRuns(runs, null, { a: 1, d: 1, e: 0, f: 0 }, out, "t", cfg.roles);
     return out;
-}
-
-/** The scrolling diamond field of the status-style pages: stripes over the whole limit, the game's own scroll offset (the call's x = y). */
-export function composeBackdrop(p: UiClaimedPart, cfg: GenericOpts, out: UiPart[]) {
-    out.push(stripes(p.x));
-    if (cfg.word) { const wx = cfg.wordX ?? 80; out.push(typeWord("backdrop.type", cfg.word, { x: wx, y: cfg.wordY ?? 133, w: Math.max(40, 320 - wx), h: 140 / 3 }, ID, 140, null, false, true)); }
 }

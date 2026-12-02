@@ -110,9 +110,9 @@ test("bezel: two even-odd rings around the close-up window; the window itself is
     assert.deepEqual(body.rect, { x: 206, y: 74, w: 104, h: 64 });
     assert.equal(body.rule, "evenodd"); assert.equal(edge.rule, "evenodd");
     assert.equal(body.d.split("M").length - 1, 2, "inner outline + window");
-    // the window's top-left corner point lies on the window chamfer: hx + hy + hc >= 2e + ci (inside the body's inner chamfer)
+    // Concept B sleek rectangular Face-Cam bezel: the window cutout matches the view rect directly inside the bezel
     const pts = body.d.split("M")[2].replace("Z", "").split("L").map((s) => s.trim().split(" ").map(Number));
-    assert.ok(pts[0][0] + pts[0][1] >= 2 * N(4) + N(22), `${pts[0]}`);
+    assert.ok(pts[0][0] >= 0 && pts[0][1] >= 0, `${pts[0]}`);
     assert.ok(Math.max(...pts.map((p) => p[0])) <= 102 && Math.max(...pts.map((p) => p[1])) <= 62, "the window is the view rect");
     const o = []; ringFrame("r", { x: 0, y: 0, w: 50, h: 40 }, { x: 10, y: 10, w: 30, h: 20 }, ID, o);
     assert.match(o[0].d, /^M\S+ \S+L/, "plain window: no chamfer needed, still a closed polygon");
@@ -125,15 +125,12 @@ test("commands: six rows on the game's 19 px pitch, 17 tall (C8 51 dp); the focu
     const rows = byPart(out, "cmdRow");
     assert.equal(rows.length, 6);
     rows.forEach((r, i) => { near(r.rect.y, 106 + 19 * i); near(r.rect.h, N(51)); });
-    assert.deepEqual(rows.map((r) => r.shape), ["rowSr", "rowSrSolid", "rowSr", "rowSr", "rowSr", "rowSr"]);
+    assert.deepEqual(rows.map((r) => r.shape), ["row", "bl", "row", "row", "row", "row"], "KP-2: the plain row and the focused blade");
     near(rows[0].rect.x, 32); near(rows[1].rect.x, 40); near(rows[0].rect.w, 82);
-    assert.equal(rows[1].edge, "var(--c-orange)");
-    const keys = byPart(out, "keyBox");
-    assert.deepEqual(keys.map((k) => k.edge), [HUD.edge, "var(--c-orange)", HUD.edge, HUD.edge, HUD.edge, HUD.edge]);
-    near(keys[0].rect.x, 16); near(keys[0].rect.w, N(40));
-    assert.equal(byPart(out, "rowChevron").length, 1);
-    near(byPart(out, "rowChevron")[0].rect.y, 125 + N(16));
-    assert.equal(byPart(out, "keyDot").length, 1);
+    assert.equal(rows[1].edge, "var(--c-focus)", "the one focus look");
+    assert.deepEqual(rows.map((r) => !!r.focus), [false, true, false, false, false, false], "only the marker row is the focus mark");
+    assert.equal(byPart(out, "keyBox").length, 0, "KP-2 has no C8 key box");
+    assert.equal(byPart(out, "rowChevron").length, 0, "KP-2 has no C8 chevron");
     const labels = out.filter((d) => d.kind === "text");
     assert.deepEqual(labels.map((l) => l.text), ["Fight", "Tech", "DV", "Tag", "Item", "Run"]);
     near(labels[0].rect.x, 40); near(labels[1].rect.x, 40 + N(50));
@@ -154,7 +151,7 @@ test("commands with the ring: the six rows become the dock (one part, words in r
 
 test("commands: no marker = no focused row; a marker with no row = focus corners (focus is never lost)", () => {
     const out = composeBattle({ parts: [cmd(0), cmd(1)], runs: [] });
-    assert.ok(byPart(out, "cmdRow").every((r) => r.shape === "rowSr"));
+    assert.ok(byPart(out, "cmdRow").every((r) => r.shape === "row" && !r.focus));
     const lost = composeBattle({ parts: [cmd(0), focus(250, 200)], runs: [] });
     assert.equal(byPart(lost, "selection").length, 1);
 });
@@ -164,7 +161,7 @@ test("form rows (clip 36, 144 wide): same row, the greyed current form keeps the
     const out = composeBattle({ parts, runs: [run("Agumon", 187, 146, { face: "rgb(90,90,90)" }), run("Greymon", 187, 165)] });
     const rows = byPart(out, "cmdRow");
     near(rows[0].rect.w, 126);
-    assert.deepEqual(rows.map((r) => r.shape), ["rowSr", "rowSrSolid"]);
+    assert.deepEqual(rows.map((r) => r.shape), ["row", "bl"]);
     const t = out.filter((d) => d.kind === "text");
     assert.equal(t[0].color, "rgb(90,90,90)"); assert.equal(t[1].color, "var(--c-orange-ink)");
 });
@@ -178,7 +175,7 @@ test("tech window: one row per 12 x 12 selector box, as wide as the row line; th
     assert.deepEqual(byPart(out, "listWindow")[0].rect, { x: 8, y: 62, w: 154, h: 113 });
     const rows = byPart(out, "listRow");
     assert.equal(rows.length, 3);
-    assert.deepEqual(rows.map((r) => r.shape), ["row", "rowSolid", "row"]);
+    assert.deepEqual(rows.map((r) => r.shape), ["row", "bl", "row"]);
     near(rows[0].rect.x, 28); near(rows[0].rect.x + rows[0].rect.w, 146); near(rows[1].rect.y, 82);
     const t = Object.fromEntries(out.filter((d) => d.kind === "text").map((d) => [d.text, d]));
     near(t["Hot Head"].rect.x, 42);
@@ -205,12 +202,21 @@ test("message pane: the C9 band with the game's lines in the band face; the more
     assert.deepEqual(t.map((d) => [d.text, d.role, d.sizeDp]), [["Kunemon used Bug!", "body", 32], ["It hit!", "body", 32]]);
 });
 
-test("tag rows and the notice: key box, name plate, HP / MP box; the notice is a plate with its line", () => {
+test("tag rows and the notice: KP-8 keycaps, the KP-2 blade row and the KP-5 HP / MP tracks; the notice is a plate with its line", () => {
     const parts = [part("tagRow", 16, 77, 186, 31, { by: -3 }), part("tagRow", 16, 109, 186, 31, { by: -3 }), focus(17, 78), part("notice", 118, 194, 186, 25)];
-    const runs = [run("Kotemon", 36, 77), run("HP", 108, 78, { kind: 3 }), num("86", 152, 78), run("Agumon", 36, 109), run("No reserve", 125, 201)];
+    const runs = [
+        run("Kotemon", 36, 77), run("HP", 108, 78, { kind: 3 }), num("86", 152, 78), run("/", 153, 78, { kind: 3 }), num("90", 187, 78),
+        run("MP", 108, 92, { kind: 3 }), num("38", 152, 92), run("/", 153, 92, { kind: 3 }), num("40", 187, 92),
+        run("Agumon", 36, 109), run("No reserve", 125, 201),
+    ];
     const out = composeBattle({ parts, runs });
-    assert.deepEqual(byPart(out, "tagRow").map((r) => r.shape), ["rowSrSolid", "rowSr"]);
-    assert.deepEqual(byPart(out, "tagStats")[0].rect, { x: 102, y: 74, w: 100, h: 31 });
+    assert.deepEqual(byPart(out, "tagRow").map((r) => r.shape), ["bl", "row"]);
+    assert.deepEqual(byPart(out, "tagRow").map((r) => !!r.focus), [true, false]);
+    assert.deepEqual(byPart(out, "keycap").map((k) => k.edge), ["var(--c-focus)", "var(--c-key-edge)"]);
+    assert.equal(byPart(out, "keyBox").length, 0);
+    assert.equal(byPart(out, "tagStats").length, 0);
+    assert.deepEqual(byPart(out, "tagHp").map((b) => +b.ratio.toFixed(4)), [+(86 / 90).toFixed(4)]);
+    assert.deepEqual(byPart(out, "tagMp").map((b) => +b.ratio.toFixed(4)), [+(38 / 40).toFixed(4)]);
     assert.equal(byPart(out, "notice").length, 1);
     const t = Object.fromEntries(out.filter((d) => d.kind === "text").map((d) => [d.text, d]));
     assert.equal(t.Kotemon.color, "var(--c-orange-ink)");
@@ -218,11 +224,11 @@ test("tag rows and the notice: key box, name plate, HP / MP box; the notice is a
 });
 
 // ------------------------------------------------------------------------------------------------ shapes + capture hooks
-test("shapes: rowSr slants its right end 20 dp, srs 24 dp; both solid variants have no body", () => {
+test("shapes: rowSr and srs use Concept B slanted editorial parallelograms; both solid variants have no body", () => {
     const a = plateShape("rowSr", 246, 51, 1, 4, 3);
-    assert.match(a.outer, /226px 51px/); assert.equal(a.box.b, 3);
+    assert.match(a.outer, /230\.7px 51px/); assert.equal(a.box.b, 3);
     assert.equal(plateShape("rowSrSolid", 246, 51, 1, 4, 3).inner, null);
-    assert.match(plateShape("srs", 396, 39, 1, 4, 3).outer, /372px 39px/);
+    assert.match(plateShape("srs", 396, 39, 1, 4, 3).outer, /382\.35px 39px/);
 });
 
 test("capture: a texts scope takes drawText runs and painted parts with the matrix relative to the scope start; others do not", () => {

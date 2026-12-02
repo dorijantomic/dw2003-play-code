@@ -4,7 +4,242 @@
 #ui-c-root .uic-layer { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
 #ui-c-root canvas.uic-art { position: absolute; image-rendering: pixelated; background: transparent; border: none; border-radius: 0; max-width: none; max-height: none; }
 #ui-c-root .uic-box { position: absolute; }
-#ui-c-root .uic-shadowed { filter: drop-shadow(var(--sx, 0px) var(--sy, 0px) 0 var(--c-shadow)); }
+#ui-c-root .uic-shadowed { filter: drop-shadow(0 calc(var(--sy, 6px) * 0.55) calc(var(--sy, 6px) * 1.6) var(--c-shadow)); }
 #ui-c-root .uic-fill { position: absolute; }
 #ui-c-root .uic-dim { position: absolute; background: var(--c-wash); }
 #ui-c-root .uic-wall { position: absolute; background: var(--c-wall); }
+
+/* Concept B floating editorial plates: crisp pure-white surfaces with subtle cool-cobalt hairline rim, cyan top accent and soft
+   ultramarine elevation shadow; focused plates snap to solid Digimon Safety Orange with warm glow. Zero backdrop-filter. */
+#ui-c-root .uic-plate.uic-alloy {
+    filter: drop-shadow(0 calc(var(--ledge, 5px) * 0.7) calc(var(--blur, 14px) * 0.95) var(--c-shadow));
+}
+#ui-c-root .uic-plate.uic-alloy.tone-focus {
+    filter: drop-shadow(0 calc(var(--ledge, 6px) * 0.5) 0 var(--pl-ledge, var(--c-focus-ledge)))
+            drop-shadow(0 calc(var(--blur, 14px) * 0.65) calc(var(--blur, 14px) * 1.15) var(--c-focus-glow));
+}
+#ui-c-root .uic-plate>.uic-edge { background: var(--pl-edge, transparent); }
+#ui-c-root .uic-plate.tone-base>.uic-edge, #ui-c-root .uic-plate.tone-slot>.uic-edge {
+    background: linear-gradient(180deg, var(--c-edge-hi) 0%, var(--c-edge-lo) 100%);
+}
+#ui-c-root .uic-plate.tone-focus>.uic-edge {
+    background: linear-gradient(180deg, var(--c-focus-edge-hi) 0%, var(--c-focus-edge-lo) 100%);
+}
+#ui-c-root .uic-plate.tone-live>.uic-edge {
+    background: linear-gradient(180deg, var(--c-live) 0%, var(--c-live-lo) 100%);
+}
+#ui-c-root .uic-plate.tone-empty>.uic-edge { background: var(--c-empty-edge); }
+#ui-c-root .uic-plate>.uic-body { background: var(--pl-body, transparent); }
+#ui-c-root .uic-plate.tone-base>.uic-body, #ui-c-root .uic-plate.tone-live>.uic-body {
+    background: linear-gradient(180deg, var(--c-body-hi) 0%, var(--pl-body, var(--c-body)) 60%, var(--c-body-lo) 100%);
+}
+#ui-c-root .uic-plate.tone-slot>.uic-body {
+    background: linear-gradient(180deg, var(--c-body-hi) 0%, var(--pl-body, var(--c-slot)) 60%, var(--c-body-lo) 100%);
+}
+#ui-c-root .uic-plate.tone-focus>.uic-body {
+    background: linear-gradient(90deg, var(--c-focus-body-hi) 0%, var(--c-focus-body) 55%, var(--c-focus-body-lo) 100%);
+}
+#ui-c-root .uic-plate.tone-empty>.uic-body { background: var(--c-empty-body); }
+#ui-c-root .uic-plate>.uic-body::before {
+    content: ""; position: absolute; left: 0; right: 0; top: 0; height: var(--bevel, 2px); background: var(--c-bevel);
+}
+#ui-c-root .uic-plate.tone-focus>.uic-body::before { background: var(--c-focus-bevel); }
+#ui-c-root .uic-plate.tone-empty>.uic-body::before { display: none; }
+
+/* Speech balloon speaker name tab & Status sheet section headers: royal ultramarine slanted tab with crisp cyan rim */
+#ui-c-root .uic-plate[data-uic-part="nameTab"][data-uic-key$=".tab"]>.uic-body,
+#ui-c-root .uic-plate[data-uic-part="sheetTab"]>.uic-body { background: var(--c-bln-tab); }
+#ui-c-root .uic-plate[data-uic-part="nameTab"][data-uic-key$=".tab"]>.uic-body::before,
+#ui-c-root .uic-plate[data-uic-part="sheetTab"]>.uic-body::before { background: var(--c-live); }
+
+/* Orange-rimmed white info/input plates (EXP pill, quantity spinner, name chooser row, equip partner card, deck folder row) keep crisp white bodies */
+#ui-c-root .uic-plate[data-uic-part="expPlate"]>.uic-body,
+#ui-c-root .uic-plate[data-uic-part="spinner"]>.uic-body,
+#ui-c-root .uic-plate[data-uic-part="pickRow"]>.uic-body,
+#ui-c-root .uic-plate[data-uic-part="pcard"]>.uic-body,
+#ui-c-root .uic-plate[data-uic-part="folder"]>.uic-body { background: var(--c-body-grad); }
+
+/* Concept B luminous cyberspace backdrop: diagonal ice-white to sky-blue to royal-cobalt gradient with crisp editorial square grid
+   lines and gently drifting 3D-feel floating translucent white & cyan Digimon data cubes. */
+#ui-c-root .uic-field { background: var(--c-backdrop); animation: uic-fade-in 240ms cubic-bezier(.16, 1, .3, 1) both; }
+#ui-c-root .uic-field::before {
+    content: ""; position: absolute; inset: -12% -6%;
+    background:
+        repeating-linear-gradient(0deg, transparent 0 62px, var(--c-grid-line) 62px 63px),
+        repeating-linear-gradient(90deg, transparent 0 62px, var(--c-grid-line) 62px 63px);
+    transform: translateY(var(--drift, 0px));
+    pointer-events: none;
+}
+#ui-c-root .uic-cubes { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+#ui-c-root .uic-cube {
+    position: absolute; border-radius: 5px; opacity: var(--cb-op, .55);
+    background: linear-gradient(135deg, rgba(255, 255, 255, .88) 0%, rgba(188, 228, 255, .48) 55%, rgba(0, 200, 255, .28) 100%);
+    border: 1px solid rgba(255, 255, 255, .85);
+    box-shadow: 0 8px 18px rgba(29, 86, 216, .16), inset 0 1px 0 rgba(255, 255, 255, .94);
+    will-change: transform, opacity;
+    animation: uic-cube-drift 16s ease-in-out infinite;
+}
+#ui-c-root .uic-cube.uic-cube-cyan {
+    background: linear-gradient(135deg, rgba(224, 248, 255, .85) 0%, rgba(0, 200, 255, .4) 60%, rgba(29, 86, 216, .24) 100%);
+    border-color: rgba(140, 232, 255, .82);
+}
+@keyframes uic-cube-drift {
+    0%   { transform: translate3d(0, 26px, 0) rotate(0deg) scale(.94); opacity: calc(var(--cb-op, .55) * .68); }
+    50%  { transform: translate3d(18px, -28px, 0) rotate(12deg) scale(1.06); opacity: var(--cb-op, .55); }
+    100% { transform: translate3d(0, 26px, 0) rotate(0deg) scale(.94); opacity: calc(var(--cb-op, .55) * .68); }
+}
+
+/* Non-blocking GPU-composited menu open, staggered screen-switch, focus-snap, page-flip, and close choreography.
+   All slide/scale transforms target inner visual layers (never the [data-uic-native] root box) so layout checks stay 0.00px from frame 1. */
+#ui-c-root .uic-dim { animation: uic-fade-in 220ms cubic-bezier(.16, 1, .3, 1) both; }
+#ui-c-root .uic-wall { animation: uic-fade-in 260ms cubic-bezier(.16, 1, .3, 1) both; }
+#ui-c-root canvas.uic-art.uic-art-in { animation: uic-fade-in 280ms cubic-bezier(.16, 1, .3, 1) both; }
+#ui-c-root .uic-plate.uic-enter.uic-enter-left>.uic-edge,
+#ui-c-root .uic-plate.uic-enter.uic-enter-left>.uic-body,
+#ui-c-root .uic-svg.uic-enter.uic-enter-left>svg,
+#ui-c-root .uic-bracket.uic-enter>svg {
+    animation: uic-enter-left 320ms cubic-bezier(.16, 1, .3, 1) var(--uic-delay, 0ms) both;
+}
+#ui-c-root .uic-plate.uic-enter.uic-enter-right>.uic-edge,
+#ui-c-root .uic-plate.uic-enter.uic-enter-right>.uic-body,
+#ui-c-root .uic-svg.uic-enter.uic-enter-right>svg {
+    animation: uic-enter-right 300ms cubic-bezier(.16, 1, .3, 1) var(--uic-delay, 0ms) both;
+}
+#ui-c-root .uic-plate.uic-enter.uic-enter-up>.uic-edge,
+#ui-c-root .uic-plate.uic-enter.uic-enter-up>.uic-body,
+#ui-c-root .uic-band.uic-enter>.uic-fill,
+#ui-c-root .uic-svg.uic-enter.uic-enter-up>svg {
+    animation: uic-enter-up 280ms cubic-bezier(.16, 1, .3, 1) var(--uic-delay, 0ms) both;
+}
+#ui-c-root .uic-plate.uic-focus-pop>.uic-edge,
+#ui-c-root .uic-plate.uic-focus-pop>.uic-body {
+    animation: uic-focus-snap 190ms cubic-bezier(.22, 1.18, .36, 1) both;
+}
+#ui-c-root .uic-balloon.uic-enter>.uic-fill {
+    animation: uic-balloon-enter 250ms cubic-bezier(.16, 1, .3, 1) both;
+}
+#ui-c-root .uic-gauge.uic-enter>svg,
+#ui-c-root .uic-icon.uic-enter>svg,
+#ui-c-root .uic-chevron.uic-enter>svg,
+#ui-c-root .uic-crest.uic-enter>* {
+    animation: uic-pop-enter 340ms cubic-bezier(.22, 1.18, .36, 1) var(--uic-delay, 0ms) both;
+}
+#ui-c-root .uic-corners>.uic-fill {
+    animation: uic-pop-enter 170ms cubic-bezier(.22, 1.2, .36, 1) both;
+}
+#ui-c-root .uic-orb>svg {
+    animation: uic-cursor-pop 185ms cubic-bezier(.22, 1.22, .36, 1) both;
+}
+#ui-c-root .uic-enter .uic-bar-track {
+    animation: uic-fade-in 260ms cubic-bezier(.16, 1, .3, 1) var(--uic-delay, 0ms) both;
+}
+#ui-c-root .uic-enter .uic-bar-fill {
+    transform-origin: left center;
+    animation: uic-bar-grow 380ms cubic-bezier(.16, 1, .3, 1) calc(var(--uic-delay, 0ms) + 60ms) both;
+}
+#ui-c-root .uic-L.uic-enter,
+#ui-c-root .uic-N.uic-enter,
+#ui-c-root .uic-B.uic-enter,
+#ui-c-root .uic-type.uic-enter {
+    animation: uic-fade-in 260ms cubic-bezier(.16, 1, .3, 1) var(--uic-delay, 0ms) both;
+}
+#ui-c-root .uic-L.uic-flip,
+#ui-c-root .uic-N.uic-flip,
+#ui-c-root .uic-B.uic-flip {
+    animation: uic-text-flip 190ms cubic-bezier(.16, 1, .3, 1) var(--uic-delay, 0ms) both;
+}
+#ui-c-root .uic-scope.uic-leaving {
+    pointer-events: none;
+    animation: uic-scope-leave 210ms cubic-bezier(.4, 0, 1, 1) forwards;
+}
+@keyframes uic-fade-in {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+}
+@keyframes uic-text-flip {
+    from { opacity: .18; }
+    to   { opacity: 1; }
+}
+@keyframes uic-enter-left {
+    from { opacity: 0; transform: translate3d(-58px, 0, 0) scale(.96); }
+    to   { opacity: 1; transform: none; }
+}
+@keyframes uic-enter-right {
+    from { opacity: 0; transform: translate3d(64px, 0, 0) scale(.97); }
+    to   { opacity: 1; transform: none; }
+}
+@keyframes uic-enter-up {
+    from { opacity: 0; transform: translate3d(0, 22px, 0) scale(.97); }
+    to   { opacity: 1; transform: none; }
+}
+@keyframes uic-focus-snap {
+    from { opacity: .76; transform: translate3d(-20px, 0, 0) scale(.975); }
+    to   { opacity: 1; transform: none; }
+}
+@keyframes uic-balloon-enter {
+    from { opacity: 0; transform: translate3d(0, 20px, 0) scale(.95); }
+    to   { opacity: 1; transform: none; }
+}
+@keyframes uic-pop-enter {
+    from { opacity: 0; transform: scale(.72); }
+    to   { opacity: 1; transform: none; }
+}
+@keyframes uic-cursor-pop {
+    from { opacity: 0; transform: translate3d(-14px, 0, 0) scale(.62); }
+    to   { opacity: 1; transform: none; }
+}
+@keyframes uic-bar-grow {
+    from { transform: scaleX(0); }
+    to   { transform: scaleX(1); }
+}
+@keyframes uic-scope-leave {
+    from { opacity: 1; transform: none; }
+    to   { opacity: 0; transform: translate3d(0, 14px, 0) scale(.965); }
+}
+
+/* Focused row hint: subtle crisp pure white italic tracking on solid Safety Orange */
+#ui-c-root .uic-hint {
+    font-family: var(--f-label); font-weight: 700; font-style: italic;
+    letter-spacing: .14em; text-transform: uppercase;
+    color: var(--c-focus-hint); opacity: .82; pointer-events: none;
+}
+
+/* Concept B sunflower-yellow triangle cursor shadow */
+#ui-c-root .uic-orb { filter: drop-shadow(0 2px 4px var(--c-orb-shadow)); }
+
+/* Speech balloon soft cool-blue drop shadow */
+#ui-c-root .uic-balloon.uic-shadowed { filter: drop-shadow(0 6px 16px var(--c-shadow)); }
+
+/* Scroll / advance double chevron: animate the child svg so the [data-uic-native] root box stays 0.00px exact */
+#ui-c-root .uic-part[data-uic-part="more"] > svg { animation: uic-bob 1.1s cubic-bezier(.16, 1, .3, 1) infinite alternate; }
+@keyframes uic-bob { from { transform: translateY(0); } to { transform: translateY(5px); } }
+
+/* Ring gauge and element crest stay pointer-transparent */
+#ui-c-root .uic-gauge, #ui-c-root .uic-crest { pointer-events: none; }
+#ui-c-root .uic-gauge svg, #ui-c-root .uic-crest svg { display: block; }
+#ui-c-root .uic-crest-gem { pointer-events: none; }
+
+/* Italic editorial weight on top-level command / menu / tab labels */
+#ui-c-root .uic-L[data-uic-key$=".label"],
+#ui-c-root .uic-L[data-uic-key="tab.text"],
+#ui-c-root .uic-L[data-uic-key$=".name"] { font-style: italic; }
+
+/* Place-card area & place names keep a crisp white editorial halo so mid-wipe text stays razor-sharp over dark scenery */
+#ui-c-root [data-uic-key^="pc.area"],
+#ui-c-root [data-uic-key^="pc.place"] {
+    paint-order: stroke fill;
+    -webkit-text-stroke: 3px rgba(255, 255, 255, .92);
+}
+
+/* Fallback battle text (e.g., DNA DV MP cost over dark native box) and dark PS1 gym TP buttons stay crisp white */
+#ui-c-root [data-uic-key^="bt."],
+#ui-c-root [data-uic-text="TP 1"],
+#ui-c-root [data-uic-text="TP 5"],
+#ui-c-root [data-uic-text="TP10"] {
+    color: #ffffff;
+    text-shadow: 0 1px 4px rgba(13, 43, 122, .85);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    #ui-c-root .uic-field::before { transform: none; }
+}

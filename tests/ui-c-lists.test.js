@@ -3,34 +3,28 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { LIST, cellRect, pageSlots, findPager, composePager } from "../web/ui-c/lists.js";
+import { findPager, pageRows } from "../web/ui-c/read-list.js";
+import { KP13 } from "../web/ui-c/kit-parts.js";
 import { N, ID, rowPlate, cursor, corners, typeWord, badgeText, tokenLine, stripes } from "../web/ui-c/base.js";
 import { CLAIMS, claimFor, isPauseHome } from "../web/ui-c/claims.js";
-import { artPieces, begin, clipHook, end } from "../web/ui-c/capture.js";
+import { artPieces, begin, clipHook, end, flushArt, moveArt } from "../web/ui-c/capture.js";
 import { readSource } from "./helpers/source.js";
 
 const run = (text, x, y, o = {}) => ({ text, x, y, ...o });
 
 // ------------------------------------------------------------------------------------------------ list sizes (C3)
-test("list sizes: row pitch 14, columns 131 apart, cell 120 x 12 (C3 360 x 36 dp)", () => {
-    assert.deepEqual([LIST.pitch, LIST.colPitch, LIST.cellW, LIST.cellH], [14, 131, 120, 12]);
-    assert.equal(LIST.cellW * 3, 360);
+test("C3 sizes: window -6 / 96 / 1292, rows 40 apart from 116, cells 372 x 32 in columns 248 / 660, the 8-row window is 408 tall", () => {
+    assert.deepEqual([KP13.win.x, KP13.win.y, KP13.win.w], [-6, 96, 1292]);
+    assert.deepEqual([KP13.firstTop, KP13.pitch, KP13.cellW, KP13.cellH], [116, 40, 372, 32]);
+    assert.deepEqual([...KP13.cols], [248, 660]);
+    assert.equal(KP13.win.headH + KP13.win.rowH * 8, 408);
 });
 
-test("cellRect: the cell starts 14 dp left of the icon; the cursor row is pushed out 12 to the left, its right edge stays", () => {
-    const off = cellRect(40, 50), on = cellRect(40, 50, true);
-    assert.equal(off.x, 40 - N(14));
-    assert.equal(on.x, off.x - LIST.push);
-    assert.equal(on.x + on.w, off.x + off.w, "the right edge does not move");
-});
-
-test("pageSlots: the empty slots of a short page sit on the same grid (no shift), two columns", () => {
-    const lines = [{ x: 20, y: 40 }, { x: 151, y: 40 }, { x: 20, y: 54 }];
-    const s = pageSlots(lines, 40 + 3 * 14);
-    assert.deepEqual(s.cols, [20, 151]);
-    assert.equal(s.rows, 3);
-    assert.deepEqual(s.empty, [{ x: 151, y: 54 }, { x: 20, y: 68 }, { x: 151, y: 68 }]);
-    assert.deepEqual(pageSlots([]).empty, []);
+test("pageRows: the rows of the game's page decide the window height; the pager ends them", () => {
+    const lines = [0, 1, 2, 3, 4, 5, 6, 7].flatMap((r) => [{ part: "rowLine", x: 41, y: 37 + 14 * r }, { part: "rowLine", x: 172, y: 37 + 14 * r }]);
+    assert.equal(pageRows(lines, 156).rows, 8);
+    assert.deepEqual(pageRows([], 156), { rows: 0, x0: 0, y0: 0 });
+    assert.equal(pageRows(lines.slice(0, 8), 100).rows, 4);
 });
 
 // ------------------------------------------------------------------------------------------------ the pager
@@ -41,31 +35,40 @@ test("findPager: 'n' + '/' + 'm' runs on one line; runs already used are never t
     assert.equal(findPager(runs, new Set([runs[0]])), null);
 });
 
-test("composePager: centred on the slash, or centred in the page plate the game draws it on", () => {
-    const runs = () => [run("1", 100, 200, { w: 6 }), run("/", 107, 200, { w: 6 }), run("27", 114, 200, { w: 12 })];
-    const free = []; composePager(runs(), new Set(), free);
-    assert.equal(free[0].text, "1 / 27");
-    const freeRect = free[0].rect;
-    assert.equal(freeRect.x + freeRect.w / 2, 110, "centre on the slash");
-    const plate = { x: 90, y: 196, w: 60, h: 16 }, inPlate = [];
-    composePager(runs(), new Set(), inPlate, ID, [plate]);
-    const r = inPlate[0].rect;
-    assert.equal(r.x, plate.x); assert.equal(r.w, plate.w);
-    assert.equal(r.y + r.h / 2, plate.y + plate.h / 2, "vertically centred in the plate");
+test("moveArt: the art the game drew inside a rect is drawn at the C3 spot (top-left at `to`, scaled), the rest where the game put it", () => {
+    const ctx = { getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }) };
+    const calls = [];
+    const art = { setTransform: (...a) => calls.push(a), imageSmoothingEnabled: true };
+    const pack = { name: "cmfont", ids: { 95: { layers: [{ dx: 0, dy: 0, w: 12, h: 12 }] }, 96: { layers: [{ dx: 0, dy: 0, w: 12, h: 12 }] } } };
+    begin("t", ctx, { a: 1, d: 1, e: 0, f: 0 }, () => art);
+    let drew = 0;
+    clipHook(ctx, pack, 95, 41, 37, () => { drew++; });
+    clipHook(ctx, pack, 96, 100, 100, () => { drew++; });
+    moveArt({ x: 40, y: 36, w: 14, h: 14 }, { x: 10, y: 20 }, 2 / 3);
+    const s = end(true);
+    assert.equal(drew, 0, "icons are kept until flushArt (a composer may move them)");
+    flushArt(s);
+    assert.equal(drew, 2);
+    assert.deepEqual(calls[1], [1, 0, 0, 1, 0, 0], "the second one stays where the game put it");
+    const m = calls[0];
+    near(m[0], 2 / 3); near(m[3], 2 / 3);
+    near(m[4] + m[0] * 41, 10, 1e-6); near(m[5] + m[3] * 37, 20, 1e-6);      // the icon's top-left (41, 37) lands on (10, 20)
 });
 
 // ------------------------------------------------------------------------------------------------ the shared base parts
-test("rowPlate: the focused row is solid orange, a plain row has the navy under-edge on the body", () => {
+test("rowPlate: the focused row is the amber blade with its ENTER hint, a plain row has the navy under-edge on the body", () => {
     const on = rowPlate("r", { x: 0, y: 0, w: 10, h: 4 }, true), off = rowPlate("r", { x: 0, y: 0, w: 10, h: 4 }, false);
-    assert.equal(on.shape, "rowSolid"); assert.equal(on.edge, "var(--c-orange)");
+    assert.equal(on.shape, "bl"); assert.equal(on.edge, "var(--c-focus)"); assert.equal(on.body, null);
+    assert.equal(on.hint, true, "the focused row carries the small ENTER hint");
     assert.equal(off.shape, "row"); assert.equal(off.edge, "var(--c-under)"); assert.equal(off.body, "var(--c-body)");
 });
 
-test("cursor: the chevron follows the game's glyph pose; the hidden pose gives no part", () => {
+test("cursor: the gold orb on its amber bracket follows the game's glyph pose; the hidden pose gives no part", () => {
     const c = cursor("c", "[enter]", 50, 20);
-    assert.equal(c.kind, "chevron");
-    near(c.rect.w, 10); near(c.rect.h, N(20));
+    assert.equal(c.kind, "orb");
+    near(c.rect.w, N(24)); near(c.rect.h, N(68));
     near(c.rect.x + c.rect.w / 2, 50); near(c.rect.y + c.rect.h / 2, 20);
+    assert.equal(c.fill, "var(--c-focus)");
     assert.equal(cursor("c", "[space2]", 50, 20), null);
 });
 

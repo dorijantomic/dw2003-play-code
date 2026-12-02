@@ -184,6 +184,10 @@ export function render() {
     // Look C (web/ui-c): the field's own screens (place card, balloons...) keep their old pixels under the battle this frame, as in
     // the pixel game; their DOM layers would otherwise sit on top of the battle.
     uiC.cover(skipField);
+    // The shell's field chip (#hud) and Force encounter button are hidden by CSS while this body class is set.
+    document.body.classList.toggle("in-battle", battle.isActive());
+    // Same for every menu / full-screen UI (pause, shop, inn, books...): the shell chips never sit over a menu, in either look.
+    document.body.classList.toggle("in-menu", fieldFullScreenUiOpen());
     if (battle.isActive()) {
         // Battle owns the shared canvas at device resolution and establishes
         // its own transforms. The field underneath is fully covered.

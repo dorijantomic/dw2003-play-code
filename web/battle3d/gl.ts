@@ -150,7 +150,26 @@ export function loadTexturePixels(url: string) {
     .catch(() => null);
 }
 
-export function loadTexture(gl: WebGLRenderingContext, url: string, onLoad?: (tex: WebGLTexture | null, w: number, h: number) => void) {
+/** Read a texture's raw RGBA texels back (the upload kept see-through colours, so no canvas), let `fix` edit them, upload them again. */
+function patchTexels(gl: WebGLRenderingContext, tex: WebGLTexture | null, w: number, h: number, fix: (px: Uint8Array, w: number, h: number) => void) {
+  const prev = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+  const fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  const px = new Uint8Array(w * h * 4);
+  const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+  if (ok) gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, prev);
+  gl.deleteFramebuffer(fb);
+  if (!ok) return;
+  fix(px, w, h);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+}
+
+/** `fixHd` (optional) edits an HD sheet's raw texels after the upload and before its mipmaps are built; original sheets are left alone. */
+export function loadTexture(gl: WebGLRenderingContext, url: string, onLoad?: (tex: WebGLTexture | null, w: number, h: number) => void,
+  fixHd?: (px: Uint8Array, w: number, h: number) => void) {
   const tex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, tex);
   // 1×1 transparent placeholder
@@ -172,6 +191,7 @@ export function loadTexture(gl: WebGLRenderingContext, url: string, onLoad?: (te
       const bw = bitmap.width, bh = bitmap.height;
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+      if (hd && fixHd) { patchTexels(gl, tex, bw, bh, fixHd); gl.bindTexture(gl.TEXTURE_2D, tex); }
       // HD arena sheets (1024 px) are seen far smaller than that on the walls: without mipmaps every screen pixel picks
       // one texel of many and the wall shimmers and looks pixelated as the camera moves (user 2026-10-28, Dark Dungeon).
       const pow2 = (n: number) => (n & (n - 1)) === 0, mip = hd && /\/battle\/arenas\//.test(url) && pow2(bw) && pow2(bh);

@@ -18,6 +18,7 @@ import * as cap from "./capture.js";
 import * as layers from "./layers.js";
 import { placement, snapRect, edges, visibleNative } from "./geometry.js";
 import { composeShared } from "./message.js";
+import { MIN_TEXT_PX } from "./text.js";
 import type { FrameGeometry } from "./layers.js";
 import type { UiCaptureScope, UiMatrix, UiPart, UiScopeClaimed, UiScopeOpts, UiScopeUnclaimed } from "./types.js";
 
@@ -54,6 +55,15 @@ interface CheckPart {
     got: { left: number; top: number; width: number; height: number; };
     err: number;
 }
+/** What window.__uiC.layout() reports: the smallest text run, its below-floor ids, overlapping pairs, art slots, cut text and focus count. */
+interface LayoutReport {
+    minTextPx: number;
+    belowFloor: string[];
+    overlaps: { a: string; b: string; }[];
+    slots: CheckPart[];
+    cut: string[];
+    focus: number;
+}
 
 export { capturing } from "./capture.js";
 
@@ -69,15 +79,18 @@ let offLogged = false, lastReason = "";
 const ROOT_Z = 12;            // frame.css: must stay in step
 const BROKEN_MS = 3000, HEALTH_MS = 500, FONT_GIVE_UP_MS = 5000;
 const healthAt = new Map<string, number>();   // key -> performance.now() of its last health check
-const reports = new Map<string, ScopeReport>();    // key -> last scope report (coverage)
+const reports = new Map<string, ScopeReport>();
+const dumps = new Map<string, { parts: unknown[]; runs: unknown[]; unclaimed: unknown[]; }>();     // dev hook __uiC.dump(): what each scope saw last frame    // key -> last scope report (coverage)
 const costs: number[] = [];             // ms of compose + commit per scope, last 240
 let lastPl: Placement | null = null, lastGeo: FrameGeometry | null = null;
 
 const hasDom = () => typeof document !== "undefined";
 
-const FACES = ['400 16px "Russo One"', '500 16px "Chakra Petch"', '600 16px "Chakra Petch"', '700 16px "Chakra Petch"'];
+const FACES = ['600 16px "Barlow Semi Condensed"', '700 16px "Barlow Semi Condensed"', '800 16px "Barlow Semi Condensed"',
+    'italic 700 16px "Barlow Semi Condensed"', 'italic 800 16px "Barlow Semi Condensed"',
+    '500 16px "IBM Plex Sans"', '600 16px "IBM Plex Sans"', '700 16px "IBM Plex Sans"'];
 
-/** Fonts are local files (web/ui-c/fonts); until all four faces are loaded the screens stay pixel. A failed load is tried again later
+/** Fonts are local files (web/ui-c/fonts); until every face is loaded the screens stay pixel. A failed load is tried again later
  *  (see available()); the status of every face is kept for the `[ui-c] off:` line. */
 function loadFonts() {
     if (!hasDom() || !document.fonts?.load) return;
@@ -181,17 +194,19 @@ export function scope(key: string, ctx: CanvasRenderingContext2D, opts: UiScopeO
     const prep = layers.prepare(key, stage, canvas);
     cap.begin(key, ctx, toM(ctx.getTransform()), prep.getArt, { texts: !!opts.texts });
     let seen: UiCaptureScope = null as unknown as UiCaptureScope;     // ETS item 9: cap.end() ran for this scope, so it is set after the try
-    try { fn(); } finally { seen = cap.end()!; }
+    try { fn(); } finally { seen = cap.end(true)!; }
+    dumps.set(key, { parts: seen.parts, runs: seen.runs, unclaimed: seen.unclaimed });
     const t0 = performance.now();
     const pl = placement(seen.m0, { w: canvas.width, h: canvas.height }, prep.geo.box);
-    const descs = composeShared(seen.parts, opts.compose!({ parts: seen.parts, runs: seen.runs, stage: visibleNative(pl, prep.geo.limit) }));
+    let descs: UiPart[];
+    try { descs = composeShared(seen.parts, opts.compose!({ parts: seen.parts, runs: seen.runs, stage: visibleNative(pl, prep.geo.limit) })); } finally { cap.flushArt(seen); }      // the art is drawn after the composer ran: it may have moved some (capture.moveArt)
     layers.commit(key, descs, pl, prep.geo, opts.dim ?? 0, opts.clip ?? null);
     const bad = health(key, performance.now());
     if (bad) {
         // Look C is not really on screen: take it all away and draw this frame's plain pixels (as with setEnabled(false)).
         noteOff(bad.reason, bad.values);
         broken = { until: performance.now() + BROKEN_MS };
-        for (const k of layers.scopeKeys()) layers.hide(k);
+        for (const k of layers.scopeKeys()) layers.hide(k, true);
         reports.clear();
         fn();
         return false;
@@ -210,7 +225,7 @@ export function scope(key: string, ctx: CanvasRenderingContext2D, opts: UiScopeO
 /** The Authentic / HD Remaster setting: true = HD Remaster = look C draws every menu it has a composer for; false = the old pixel menus only. */
 export function setLook(hd: boolean) {
     look = !!hd;
-    if (!look && !forced) for (const k of layers.scopeKeys()) layers.hide(k);
+    if (!look && !forced) for (const k of layers.scopeKeys()) layers.hide(k, true);
 }
 
 /** True when the Authentic / HD Remaster setting says look C is the look (the old pixels must not be drawn for a screen it covers). */
@@ -241,7 +256,11 @@ function check() {
         const nat = JSON.parse(e.dataset.uicNative!);
         const bleed = !layers.NO_BLEED.has(e.dataset.uicKind!);
         const want = nat.full ? { left: 0, top: 0, width: limitRel.right, height: limitRel.bottom } : snapRect(nat, lastPl, origin, limitRel, bleed);
+        // the party dials stand in one tilted plane (ring.css .uic-dial): measure the flat box, the tilt lifted for the measure
+        const tilted = e.classList.contains("uic-dial"), keep = tilted ? [e.style.transform, e.style.transition] : null;
+        if (keep) { e.style.transform = "none"; e.style.transition = "none"; }
         const got = e.getBoundingClientRect();
+        if (keep) { e.style.transform = keep[0]!; e.style.transition = keep[1]!; }
         const gx = got.left - rr.left, gy = got.top - rr.top;
         const textLike = e.dataset.uicKind === "text" || e.dataset.uicKind === "type";
         const exact = !textLike || e.style.textAlign === "right";
@@ -250,6 +269,40 @@ function check() {
         if (err > 0.5) parts.push({ key: e.dataset.uicKey, kind: e.dataset.uicKind, want, got: { left: gx, top: gy, width: got.width, height: got.height }, err });
     }
     return { count, worst, s: lastPl.s, edges: edges(lastPl.s), parts };
+}
+
+/** The page-px overlap two text boxes must share on both axes before they count (the same 0.5 px bound check() uses). */
+const OVERLAP_PX = 0.5;
+
+/** The numbers check() does not report: smallest text size, below-floor ids, overlapping pairs, art slots, cut text and focus count. */
+function layout(): LayoutReport {
+    const root = layers.rootEl();
+    if (!root) return { minTextPx: 0, belowFloor: [], overlaps: [], slots: [], cut: [], focus: 0 };
+    const runs = [...root.querySelectorAll<HTMLElement>("[data-uic-text]")].map((el) => ({
+        text: el.dataset.uicText ?? "",
+        id: el.id || el.dataset.uicKey || el.dataset.uicText || "",
+        px: parseFloat(getComputedStyle(el).fontSize) || 0,
+        box: el.getBoundingClientRect(),
+    }));
+    let minTextPx = 0;
+    const belowFloor: string[] = [];
+    for (const run of runs) {
+        if (minTextPx === 0 || run.px < minTextPx) minTextPx = run.px;
+        if (run.px < MIN_TEXT_PX) belowFloor.push(run.id);
+    }
+    const overlaps: { a: string; b: string; }[] = [];
+    for (let i = 0; i < runs.length; i++) {
+        for (let j = i + 1; j < runs.length; j++) {
+            const a = runs[i], b = runs[j];
+            if (!a || !b) continue;
+            const w = Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left);
+            const h = Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top);
+            if (w > OVERLAP_PX && h > OVERLAP_PX) overlaps.push({ a: a.text, b: b.text });
+        }
+    }
+    const rr = root.getBoundingClientRect();
+    const cut = runs.filter((run) => run.box.left < rr.left || run.box.top < rr.top || run.box.right > rr.right || run.box.bottom > rr.bottom).map((run) => run.text);
+    return { minTextPx, belowFloor, overlaps, slots: check().parts, cut, focus: root.querySelectorAll("[data-uic-focus]").length };
 }
 
 function coverage() {
@@ -265,14 +318,15 @@ const median = (a: number[]) => (a.length ? [...a].sort((x, y) => x - y)[Math.fl
 
 if (hasDom()) {
     window.__uiC = {
-        check, coverage,
-        setEnabled: (on: boolean) => { enabled = !!on; forced = enabled; if (!enabled) for (const k of layers.scopeKeys()) layers.hide(k); },
+        check, layout, coverage,
+        setEnabled: (on: boolean) => { enabled = !!on; forced = enabled; if (!enabled) for (const k of layers.scopeKeys()) layers.hide(k, true); },
         enabled: () => enabled,
         ready: () => fontsOk,
         off: () => ({ broken: !!broken, logged: offLogged, reason: lastReason, fonts: { ...fontStatus } }),
         texts: () => [...(layers.rootEl()?.querySelectorAll<HTMLElement>("[data-uic-text]") ?? [])].map((e) => e.dataset.uicText),
         overflow: () => [...(layers.rootEl()?.querySelectorAll<HTMLElement>("[data-uic-fits='0']") ?? [])].map((e) => e.dataset.uicText),
         layers: () => layers.scopeKeys(),
+        dump: () => Object.fromEntries(dumps),
         cost: () => ({ n: costs.length, median: median(costs), max: Math.max(0, ...costs) }),
     };
 }

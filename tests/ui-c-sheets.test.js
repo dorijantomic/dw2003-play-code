@@ -2,11 +2,9 @@
 // report, the element chips. Pure: synthetic draw parts and text runs in, part descriptors out. No browser, no DOM, no game data.
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-    SHEET, FORM_SHEET, REPORT, panelRows, rowsFromRuns, linedWindow, statChips, expPlate, tpPlate, composeTabPanel, composeFormSheet,
-    composeFormList, composeSheetParts, composeReport,
-} from "../web/ui-c/sheets.js";
-import { N, ID, ELEMENTS, elementChip } from "../web/ui-c/base.js";
+import { REPORT, renderExpPlate, composeReport } from "../web/ui-c/sheets.js";
+import { rowsFromRuns } from "../web/ui-c/read-sheet.js";
+import { ID, ELEMENTS, elementChip } from "../web/ui-c/base.js";
 import { claimFor, STATUS_CLIPS, STSTAT_DIR, CMFONT_DIR } from "../web/ui-c/claims.js";
 import { pickPauseScreen, composeStatusPage, STATUS_WORD } from "../web/ui-c/screens.js";
 import { plateShape } from "../web/ui-c/parts.js";
@@ -43,17 +41,22 @@ test("rb shape: open on the left, one chamfer bottom-right", () => {
     assert.equal(s.box.l, 0, "no edge on the left (it bleeds off the screen)");
 });
 
-test("elementChip: chip body #10104a; a cap 8 dp wide below the 10 dp chamfer when given; the seven C9 colours in row order", () => {
+test("elementChip: plain stat chip #10104a body; a cap is the C9 element crest in the element colour; the seven C9 colours in row order", () => {
     assert.equal(ELEMENTS.length, 7);
     assert.equal(ELEMENTS[0], "var(--c-el-fire)");
     assert.equal(ELEMENTS[6], "var(--c-el-dark)");
     const rc = { x: 10, y: 20, w: 40, h: 13 };
-    const [body, cap] = elementChip("c", rc, ELEMENTS[2]);
-    assert.equal(body.edge, "var(--c-chip)");
-    assert.equal(body.shape, "chip");
-    assert.deepEqual(cap.rect, { x: 10, y: 20 + N(10), w: N(8), h: 13 - N(10) });
-    assert.equal(cap.edge, "var(--c-el-ice)");
+    const [crest] = elementChip("c", rc, ELEMENTS[2]);
+    assert.equal(crest.kind, "crest");
+    assert.equal(crest.part, "crest");
+    assert.equal(crest.el, "var(--c-el-ice)");
+    assert.deepEqual(crest.rect, rc);
+    assert.deepEqual([crest.label, crest.value], ["", ""]);
+    const [plain] = elementChip("c", rc);
     assert.equal(elementChip("c", rc).length, 1, "no cap = a plain stat chip");
+    assert.equal(plain.shape, "chip");
+    assert.equal(plain.edge, "var(--c-chip)");
+    assert.equal(plain.body, null);
 });
 
 // ------------------------------------------------------------------------------------------------ lined windows
@@ -62,100 +65,16 @@ test("rowsFromRuns: one row per text line, 1 native above the pen; cursor glyphs
     assert.deepEqual(rowsFromRuns(runs, new Set(), { x: 0, y: 40, w: 200, h: 40 }), [49, 63]);
 });
 
-test("linedWindow: the cursor row is solid orange, pushed out 12, chevron on it; every run in the window is taken", () => {
-    const runs = [run("[enter]", 18, 50), run("One", 30, 50), run("Two", 30, 64), num("12", 150, 64)];
-    const used = new Set(), out = [];
-    linedWindow("w", { x: 10, y: 40, w: 150, h: 40 }, [49, 63], runs, used, out, ID, { rowX: 22 });
-    const rows = byPart(out, "row");
-    assert.equal(rows.length, 2);
-    assert.equal(rows[0].shape, "rowSolid");
-    assert.equal(rows[0].rect.x, 22 - SHEET.push);
-    assert.equal(rows[1].shape, "row");
-    assert.equal(rows[1].rect.x + rows[1].rect.w, 160, "rows run to the window's right edge");
-    assert.equal(byPart(out, "cursor").length, 1);
-    assert.equal(used.size, 4);
-    const n = out.find((d) => d.role === "number");
-    assert.equal(n.align, "right");
-    assert.equal(n.rect.x + n.rect.w, 150, "numbers end where the game ends them");
-});
-
-test("tab panel: the tab plate with the game's title, rows 17 below the tab top, 14 apart; 6 rows in the Equip panel", () => {
-    assert.equal(panelRows(107), 6);
-    assert.equal(panelRows(65), 3);
-    const p = part("tabPanel", 160, 119, 208, 107);
-    const runs = [run("Equip", 167, 121), run("Head", 192, 137), run("Body", 192, 151)];
-    const used = new Set(), out = [];
-    composeTabPanel(p, 0, runs, used, out);
-    const tab = out.find((d) => d.part === "tab");
-    assert.deepEqual([tab.rect.x, tab.rect.w, tab.rect.h], [160, SHEET.tabW, SHEET.tabH]);
-    const rows = byPart(out, "row");
-    assert.equal(rows.length, 6);
-    assert.equal(rows[0].rect.y, 119 + SHEET.rowDy);
-    assert.equal(rows[1].rect.y - rows[0].rect.y, 14);
-    const win = out.find((d) => d.part === "window");
-    assert.ok(win.rect.x + win.rect.w >= 320, "the body bleeds right");
-    assert.equal(out.find((d) => d.text === "Equip").role, "label");
-    assert.equal(used.size, 3);
-});
-
 // ------------------------------------------------------------------------------------------------ chips, EXP, TP
-test("statChips: one chip per number; the second column of seven rows gets the element caps top to bottom", () => {
-    const runs = [];
-    for (let i = 0; i < 6; i++) runs.push(num(String(10 + i), 50, 91 + 14 * i));
-    for (let i = 0; i < 7; i++) runs.push(num(String(i), 91, 91 + 14 * i));
-    const out = [];
-    statChips("s", { x: 0, y: 84, w: 108, h: 109 }, runs, new Set(), out);
-    assert.equal(byPart(out, "statChip").length, 13);
-    const caps = byPart(out, "chipCap");
-    assert.deepEqual(caps.map((c) => c.edge), ELEMENTS);
-    assert.ok(caps.every((c) => c.rect.x === 91 - 37), "caps on the resistance column only");
-    assert.equal(out.filter((d) => d.role === "number").length, 13);
-});
-
-test("EXP plate: solid orange, dark ink number right-anchored, label dark ink", () => {
+test("EXP plate: obsidian plate, gold edge, the number gold right-anchored, label dim", () => {
     const out = [], used = new Set();
-    expPlate(part("expPlate", 0, 61, 108, 21), 0, [num("1234", 66, 69), run("EXP", 70, 69)], used, out);
+    renderExpPlate(part("expPlate", 0, 61, 108, 21), 0, [num("1234", 66, 69), run("EXP", 70, 69)], used, out);
     const pl = out.find((d) => d.part === "expPlate");
-    assert.equal(pl.edge, "var(--c-orange)");
-    assert.equal(pl.body, null);
-    assert.ok(out.filter((d) => d.kind === "text").every((t) => t.color === "var(--c-orange-ink)"));
+    assert.equal(pl.edge, "var(--c-focus-edge)");
+    assert.equal(pl.body, "var(--c-body)");
+    assert.equal(out.find((d) => d.role === "number").color, "var(--c-num-gold)");
+    assert.equal(out.find((d) => d.text === "EXP").color, "var(--c-dim-label)");
     assert.equal(used.size, 2);
-});
-
-test("TP plate: TP dim, number amber; hidden with its text when the footer band covers it", () => {
-    const tp = () => part("tpPlate", 0, 196, 76, 25), runs = () => [run("TP", 16, 203), num("40", 45, 203)];
-    const out = [];
-    tpPlate(tp(), 0, runs(), new Set(), out);
-    assert.equal(out.find((d) => d.role === "number").color, "var(--c-num)");
-    assert.equal(out.find((d) => d.text === "TP").color, "var(--c-dim-label)");
-    const rs = runs(), used = new Set(), out2 = [];
-    composeSheetParts([tp(), part("footer", 0, 190, 320, 40)], rs, used, out2);
-    assert.equal(out2.length, 0);
-    assert.equal(used.size, 2, "the TP text is taken, not left to the footer");
-});
-
-// ------------------------------------------------------------------------------------------------ See Digivolve
-test("form sheet: name tab, skill tab, stat window rb, technique panel with five rows and the skill row (orange under-edge)", () => {
-    const p = part("formSheet", 72, 97, 256, 132), out = [], used = new Set();
-    const runs = [run("Name", 79, 104), run("Skill LV", 235, 104), run("Tech", 196, 136), run("Skill", 196, 206)];
-    composeFormSheet(p, 0, runs, used, out);
-    assert.equal(out.find((d) => d.part === "statWin").shape, "rb");
-    assert.equal(out.find((d) => d.part === "nameTab").rect.w, FORM_SHEET.nameW);
-    const rows = byPart(out, "row");
-    assert.equal(rows.length, FORM_SHEET.rows + 1);
-    assert.equal(rows.at(-1).rect.y, 97 + FORM_SHEET.skillRow);
-    assert.equal(rows.at(-1).edge, "var(--c-orange)");
-    assert.equal(rows[0].edge, "var(--c-under)");
-    assert.equal(used.size, 4);
-    assert.equal(out.find((d) => d.text === "Skill LV").color, "var(--c-dim-label)");
-});
-
-test("forms list: three rows, the choice plate left of the list holds the current form", () => {
-    const out = [], used = new Set();
-    composeFormList(part("formList", 168, 40, 254, 56), 0, [run("Form", 190, 49), run("Now", 94, 77), run("[space2]", 80, 77)], used, out);
-    assert.equal(byPart(out, "row").length, 4);
-    assert.equal(byPart(out, "window").length, 2);
-    assert.equal(used.size, 3);
 });
 
 // ------------------------------------------------------------------------------------------------ the status page
@@ -189,6 +108,6 @@ test("fight report: card, form bar, message band, highlight corners; every run i
     assert.deepEqual(hl.rect, { x: 17, y: 38, w: 44, h: 43 }, "corners round the biggest highlight piece");
     assert.equal(out.filter((d) => String(d.key).startsWith("rp")).length, 0, "no run left over");
     assert.equal(out.find((d) => d.text === "Line one").role, "body");
-    assert.ok(byPart(out, "card").every((d) => d.edge === "var(--c-cyan)"), "the report is the cyan family");
+    assert.ok(byPart(out, "card").every((d) => d.edge === "var(--c-live)"), "the report rides the live rail");
     assert.equal(REPORT.portraitW, 39);
 });

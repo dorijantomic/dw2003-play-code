@@ -1,6 +1,7 @@
 import { loadTexture, loadTexturePixels } from "../gl.js";
 import { assetMode } from "../../assets.js";
 import { TEXTURE_PAGE_TEXELS, texturePatchRect } from "../math.js";
+import { blendWrapJoins, findWrapJoins } from "./arena-joins.js";
 import { modelKeyFromFolder } from "../camera-shots.js";
 import { TexturePatchAnimator } from "../../fight/texture-patch-animator.js";
 import type { ArenaGroupBuf, Battle3DContext } from "../../types/battle3d.js";
@@ -150,6 +151,7 @@ function _arenaGroupBuf(g: ArenaGeometryGroup): ArenaGroupBuf {   // same shape 
     b.degenerate = !!g.degenerate;     // blank CLUT slot: the original only culls these away
     b.pos = g.pos;                     // kept for the per-frame back-face cull (arenaCullIndices)
     b.uv = g.uv;                       // kept for the battle atmosphere moon pick (_atmosMoonPick)
+    if (assetMode() === "hd") b.wrapJoins = findWrapJoins(g.pos, g.uv);   // sky-ring joins the HD sheet must be repaired at (arena-joins.ts)
     b.cullRef = g.cullRef || null;     // triangle -> the triangle whose projected sign governs it
     b.rotKeys = g.rotKeys || null;     // the change stages' mesh rotation track (tools/extract_arenas.py ROT_KEY_PACKS)
     return b;
@@ -167,7 +169,11 @@ function _arenaGroupBuf(g: ArenaGeometryGroup): ArenaGroupBuf {   // same shape 
     const key = `${g.page || "wall"}_c${col}_r${row}`;
     const file = B$.arenaDebug!.voidRaw ? `${key}_void.png` : `${key}.png`;
     if (!pk.tex) pk.tex = {};
-    if (!pk.tex[file]) pk.tex[file] = loadTexture(B$.gl!, `assets/battle/arenas/${pk.name}/${file}`);
+    if (!pk.tex[file]) {
+      const joins = g.wrapJoins;
+      pk.tex[file] = loadTexture(B$.gl!, `assets/battle/arenas/${pk.name}/${file}`, undefined,
+        joins?.length ? (px, w, h) => blendWrapJoins(px, w, h, joins) : undefined);
+    }
     return pk.tex[file];
   }
 function loadArenaPack(packName: string) {

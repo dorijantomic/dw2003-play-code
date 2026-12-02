@@ -170,6 +170,8 @@ export interface UiBalloonTail {
  */
 export interface UiPart {
   key: string;
+  /** a party dial or its text: tilted with the group (parts.js applyDialTilt) */
+  tilt?: UiDialTilt | undefined;
   kind: string;
   part?: string | undefined;
   layer?: string | undefined;
@@ -183,11 +185,17 @@ export interface UiPart {
   lineDp?: number | undefined;
   spacingDp?: number | undefined;
   maxDp?: number | undefined;
+  /** smallest font size on screen, page px (the fit never shrinks below it) */
+  minPx?: number | undefined;
   color?: string | null | undefined;
   align?: string | undefined;
   cls?: string | undefined;
   // plate / band / wall
   shape?: string | undefined;
+  /** a focused row's own "ENTER" hint (rows only, never cells) */
+  hint?: boolean | undefined;
+  /** the screen's one cursor element (the focused row / card / cell / key): writes data-uic-focus, decorations never do */
+  focus?: boolean | undefined;
   edge?: string | undefined;
   body?: string | null | undefined;
   shadow?: number | undefined;
@@ -208,6 +216,10 @@ export interface UiPart {
   slant?: number | undefined;
   dir?: string | undefined;
   state?: string | undefined;
+  /** a segmented bar: the number of segments (hairline dividers) */
+  segs?: number | undefined;
+  /** a ring gauge drawn as the C1 party dial (bezel, ticks, HP arc outside MP arc) */
+  dial?: boolean | undefined;
   // bracket
   arrows?: number[] | undefined;
   // stripes / type word
@@ -231,18 +243,19 @@ export interface UiPart {
   dv?: number | undefined;
   dvFull?: boolean | undefined;
   down?: boolean | undefined;
-  // command dock
-  hub?: { x: number | undefined; y: number };
-  k?: number | undefined;
-  R?: number | undefined;
-  dockR?: number | undefined;
-  dock?: { x: number | undefined; y: number };
+  // command wheel
+  /** the wheel's box (top left, native) and the native units one design px is */
+  nav?: { x: number; y: number } | undefined;
   words?: UiDockRow[] | undefined;
   on?: number | undefined;
+  /** the DV gauge in whole percent, shown on the DV command */
+  dvPct?: number | undefined;
   list?: boolean | undefined;
-  scale?: number | undefined;
   title?: string | undefined;
   pager?: boolean | undefined;
+  /** list mode: the focused row's place in the whole list (0-based) and the list's length */
+  idx?: number | undefined;
+  total?: number | undefined;
   // damage pop / turn node
   n?: number | string | undefined;
   side?: string | undefined;
@@ -252,6 +265,21 @@ export interface UiPart {
   turn?: string | undefined;
   letter?: string | undefined;
   nb?: boolean | undefined;
+  // crest
+  /** the element whose colour the crest wears (an element name or a colour token) */
+  el?: string | undefined;
+  label?: string | undefined;
+  value?: string | undefined;
+  // enemy plate / turn spine / top-left plate
+  /** the enemy plate's design width (px of the 1440 x 900 canvas) */
+  dw?: number | undefined;
+  /** the enemy is the one acting (its name lights rose) */
+  hot?: boolean | undefined;
+  pips?: { state: number; active: boolean; }[] | undefined;
+  nodes?: { side: string; turn: string; letter: string; }[] | undefined;
+  mode?: string | undefined;
+  /** the main dial's struts to the small dials: their centres from its centre and their radii, in design px */
+  struts?: { x: number; y: number; r: number; }[] | undefined;
 }
 
 /**
@@ -266,6 +294,7 @@ export interface UiTextOpts {
   align?: string | undefined;
   spacing?: number | undefined;
   maxDp?: number | undefined;
+  minPx?: number | undefined;
   rel?: UiMatrix | undefined;
   cls?: string | undefined;
   rect?: UiRect | undefined;
@@ -287,18 +316,18 @@ export interface UiPlateOpts {
 
 /** The HP / MP ring options: the live state the ring shows besides its numbers. */
 export interface UiRingOpts {
+  struts?: { x: number; y: number; r: number; }[] | undefined;
   act?: boolean | undefined;
   real?: number | undefined;
   eReal?: number | undefined;
   mpPrev?: number | null | undefined;
+  /** the shared tilt of the party dials (see UiDialTilt); the ring and its text parts all carry it */
+  tilt?: UiDialTilt | undefined;
 }
 
 /** One row of the command dock: its word, where it sits, its width and its chip / element / disabled state. */
 export interface UiDockRow {
   t: string;
-  x: number;
-  y: number;
-  maxDp: number;
   chip?: string;
   el?: string;
   r?: string;
@@ -321,6 +350,9 @@ export interface UiDockOpts {
   rows?: UiDockListRow[];
   title?: string;
   pager?: boolean;
+  dvPct?: number;
+  idx?: number;
+  total?: number;
 }
 
 /** The generic composer's cfg: the wash behind the page, the faint word (where and how big) and the run roles. */
@@ -348,15 +380,13 @@ export interface TalkOpts {
   name?: string | null;
 }
 
-/** The sidebar page's cfg (pages.js composePausePage): the faint word, the wall override, the screen's own parts. */
+/** The sidebar page's cfg (pages.js composePausePage): the faint word and the wall override. */
 export interface PausePageOpts {
   used?: Set<UiRun>;
   wall?: boolean;
   word?: string | null;
   wordAt?: { x: number; y: number; };
   wordDp?: number;
-  /** the screen's own parts, composed after the page's */
-  extra?: (parts: UiClaimedPart[], runs: UiRun[], used: Set<UiRun>, out: UiPart[]) => void;
 }
 
 /** One bar quad of the place card (C6b): the game's rect and its paint colour (an rgb triple). */
@@ -496,6 +526,14 @@ export type UiRingVariant = "main" | "mini";
 /** The ring's core text row: [x, y, w, lineHeight, size] in design px inside the ring's own box. */
 export type UiRingTextRow = readonly [number, number, number, number, number];
 
+/** The party dials' one tilted plane (hud-PartyRadialHUD): `cx`, `cy` = the group centre in native units, `z` = this dial's depth in design px, `n` = native units per design px. */
+export interface UiDialTilt {
+  cx: number;
+  cy: number;
+  z: number;
+  n: number;
+}
+
 /** One ring size in design px (see base.ts RING): box side, the arcs' [radius, width], the core disc radius, the text rows. */
 export interface UiRingShape {
   vb: number;
@@ -505,14 +543,6 @@ export interface UiRingShape {
   core: number;
   ticks: number;
   text: Readonly<Record<string, UiRingTextRow>>;
-}
-
-/** Where the command dock hangs: the ring's centre and radius (native), or a scale of the default radius. */
-export interface UiDockHub {
-  cx: number;
-  cy: number;
-  R?: number;
-  k?: number;
 }
 
 /** A part the game paints with plain canvas calls (partHook): the native rect and the owner's own data, whatever the part needs. */
@@ -559,12 +589,16 @@ export interface UiCaptureScope {
   inArt: boolean;
   domText: number;
   texts: boolean;
+  /** the art draws kept until the composer has run (capture.ts flushArt) */
+  artOps: { m: { a: number; b: number; c: number; d: number; e: number; f: number; }; rect: { x: number; y: number; w: number; h: number; } | null; draw: (art: CanvasRenderingContext2D) => void; }[];
 }
 
 /** What the screens hand a composer: the claimed clips of the frame (in draw order) and the text runs of the scope. */
 export interface UiScreenContext {
   parts: UiClaimedPart[];
   runs: UiRun[];
+  /** the visible stage in native units, when the scope hands it over (a composer that fits itself to the window reads it) */
+  stage?: UiStage | undefined;
 }
 
 /** A screen composer: the frame's claimed clips and runs in, the part descriptors (native space, paint order) out. */
@@ -595,10 +629,16 @@ export interface UiRingPart extends UiPart {
 export interface UiDockPart extends UiPart {
   part: string;
   rect: UiRect;
-  hub: { x: number; y: number };
-  dock: { x: number; y: number };
+  nav: { x: number; y: number };
+  n: number;
   words: UiDockRow[];
   on: number;
+  dvPct?: number;
+  list?: boolean;
+  title?: string;
+  pager?: boolean;
+  idx?: number;
+  total?: number;
 }
 
 /** The damage pop (kind "pop", base.popPart). */
@@ -607,12 +647,51 @@ export interface UiPopPart extends UiPart {
   side: string;
 }
 
-/** A turn-arc node (kind "node", base.turnNode). */
-export interface UiNodePart extends UiPart {
+/** The enemy plate (kind "foe", base.foePart): name, HP over the maximum, level, the segmented bar, the party pips. */
+export interface UiFoePart extends UiPart {
   part: string;
-  side: string;
-  turn: string;
-  letter: string;
+  text: string;
+  label: string;
+  value: string;
+  ratio: number;
+  state: string;
+  dw: number;
+  hot: boolean;
+  pips: { state: number; active: boolean; }[];
+}
+
+/** The turn spine (kind "spine", base.spinePart): the caption and the nodes top to bottom (the one acting now is the last). */
+export interface UiSpinePart extends UiPart {
+  part: string;
+  label: string;
+  nodes: { side: string; turn: string; letter: string; }[];
+}
+
+/** The top-left plate (kind "tl", base.tlPart): mode status | ambush | tech, the line, and the tech's element. */
+export interface UiTlPart extends UiPart {
+  part: string;
+  mode: string;
+  text: string;
+  el?: string | undefined;
+}
+
+/** The cursor orb (kind "orb", base.cursor). */
+export interface UiOrbPart extends UiPart {
+  part: string;
+  fill: string;
+}
+
+/** A party ring gauge (kind "ringGauge", base.ringGauge): the HP and MP fractions, 0..1. */
+export interface UiGaugePart extends UiPart {
+  part: string;
+  hp: number;
+  mp: number;
+}
+
+/** An element crest (kind "crest", base.crest): the element colour and the two runs. */
+export interface UiCrestPart extends UiPart {
+  part: string;
+  el: string;
 }
 
 /** The visible stage in native units plus what the screens hand a composer: the context a scope's `compose` receives. */
@@ -635,4 +714,291 @@ export interface UiScopeOpts {
   top?: boolean | undefined;
   /** the scope also takes plain drawText() calls as runs */
   texts?: boolean | undefined;
+}
+
+// --------------------------------------------------------------------------------- shared-parts models (M-1 to M-10, story 3.3)
+// Plain data a reader derives from a scope's claims (parts) and runs: strings as the game drew them, native rects, focus flags. The kit
+// lays a model out; nothing here places a box. A field's source in the spec tables is C (a claimed clip), R (a text run), K (the game's
+// cursor), P (a palette row) or O (the owner's read-only data). Lengths are native units unless a field says otherwise.
+
+/** One party card of the home (M-1): its slot number and the card's number runs. */
+export interface UiHomeCardModel {
+  slot: number;
+  name: string;
+  lv: string;
+  /** the HP number runs as the game drew them ([current, max]) */
+  hp: string[];
+  /** the MP number runs as the game drew them ([current, max]) */
+  mp: string[];
+  empty: boolean;
+}
+
+/** One command label of the home (M-1); `focus` is on the game cursor's line. */
+export interface UiHomeCommandModel {
+  label: string;
+  focus: boolean;
+}
+
+/** The money plate's two runs (M-1, M-2): the amount and its unit ("BIT"). */
+export interface UiMoneyModel {
+  amount: string;
+  unit: string;
+}
+
+/** M-1 Home model (pause home, C1). */
+export interface UiHomeModel {
+  backdrop: string;
+  header: { badge: string; text: string; };
+  cards: UiHomeCardModel[];
+  commands: UiHomeCommandModel[];
+  money: UiMoneyModel;
+}
+
+/** One party card of a cards page (M-2). `portrait` is the anchor rect: the game's picture stays where it drew it. */
+export interface UiCardsPageCardModel {
+  slot: number;
+  name: string;
+  lv: string;
+  hp: string;
+  mp: string;
+  state: "plain" | "on" | "locked";
+  portrait: UiRect | null;
+}
+
+/** One row of a cards page's list / folder window (M-2); `focus` is on the game cursor's row. */
+export interface UiCardsPageRowModel {
+  label: string;
+  focus: boolean;
+}
+
+/** M-2 Cards page model (partner pickers, folders, Demo setup). */
+export interface UiCardsPageModel {
+  word: string;
+  header: { title: string; };
+  cards: UiCardsPageCardModel[];
+  footer: { lines: string[]; };
+  money: UiMoneyModel;
+  rows: UiCardsPageRowModel[];
+  /** the SORT swap bracket, when the page draws one */
+  bracket: UiRect | null;
+}
+
+/** One cell of a paged list (M-3): its column / row in the grid, its icon rect, its runs and the game cursor. */
+export interface UiPagedCellModel {
+  column: number;
+  row: number;
+  icon: UiRect | null;
+  name: string;
+  numbers: string;
+  focus: boolean;
+}
+
+/** The pager line of a paged list (M-3): the page counter and the L1 / R1 runs. */
+export interface UiPagerModel {
+  page: number;
+  total: number;
+  l1: string;
+  r1: string;
+}
+
+/** The item strip under a paged list (M-3). */
+export interface UiListStripModel {
+  name: string;
+  labels: string[];
+  numbers: string[];
+  price: string;
+  unit: string;
+}
+
+/** M-3 Paged list model (bag, shop lists, card album). */
+export interface UiPagedListModel {
+  title: string;
+  rows: number;
+  cells: UiPagedCellModel[];
+  pager: UiPagerModel;
+  strip: UiListStripModel;
+  money: string;
+  hint: string;
+}
+
+/** One row of a window page (M-4): its label and right-anchored extras run, and the game cursor. */
+export interface UiWindowRowModel {
+  label: string;
+  extras: string;
+  focus: boolean;
+}
+
+/** One hint plate of a window page (M-4): its keycap glyph and text. */
+export interface UiWindowHintModel {
+  keycap: boolean;
+  text: string;
+}
+
+/** The info card grouped by line (M-4): name, level, HP and MP runs. */
+export interface UiWindowInfoModel {
+  name: string;
+  lv: string;
+  hp: string;
+  mp: string;
+}
+
+/** M-4 Window page model (rows window, confirm, quantity, help, yes/no, gym). */
+export interface UiWindowPageModel {
+  title: string;
+  prompt: string;
+  rows: UiWindowRowModel[];
+  kind: string;
+  spinner: { word: string; count: string; };
+  header: { text: string; price: string; unit: string; };
+  hints: UiWindowHintModel[];
+  info: UiWindowInfoModel;
+}
+
+/** One stat chip of a sheet (M-5): its number run and its chip. */
+export interface UiSheetStatModel {
+  number: string;
+  chip: string;
+}
+
+/** One resistance row of a sheet (M-5): its number, chip and element cap (seven, one per element). */
+export interface UiSheetResistModel {
+  number: string;
+  chip: string;
+  cap: string;
+}
+
+/** One tab panel of a sheet (M-5): its title, rows and the game cursor. */
+export interface UiSheetPanelModel {
+  title: string;
+  rows: string[];
+  focus: boolean;
+}
+
+/** M-5 Sheet model (status sheet, See Digivolve, See Equipment, equipment grid). */
+export interface UiSheetModel {
+  exp: { label: string; number: string; };
+  tp: { label: string; number: string; };
+  stats: UiSheetStatModel[];
+  resist: UiSheetResistModel[];
+  panels: UiSheetPanelModel[];
+  form: { sheet: string; list: string; };
+}
+
+/** One partner card of the fight report (M-6): its portrait frame, name, level and EXP runs. */
+export interface UiReportCardModel {
+  portraitFrame: UiRect | null;
+  name: string;
+  lv: string;
+  exp: string;
+}
+
+/** The victory page's text runs (M-6). */
+export interface UiReportPageModel {
+  exp: string;
+  bit: string;
+  item: string;
+  text: string;
+  rings: string;
+  techs: string;
+  drops: string;
+}
+
+/** M-6 Report model (fight report, victory pages). `view` is the owner-handed read-only data (SQ-4). */
+export interface UiReportModel {
+  cards: UiReportCardModel[];
+  formBars: UiRect[];
+  band: { lines: string[]; };
+  page: UiReportPageModel;
+  view: UiReportView | null;
+}
+
+/** The balloon body and tail (M-7): the body rect, the edge it hangs from, its base span and its tip. */
+export interface UiBalloonModel {
+  body: UiRect;
+  side: string;
+  baseSpan: [number, number];
+  tip: [number, number];
+}
+
+/** One bar quad of the place card (M-7): its rect and paint colour (the owner hands the quads). */
+export interface UiPlaceQuadModel {
+  rect: UiRect;
+  colour: string;
+}
+
+/** M-7 Message model (balloon, system band, place card). */
+export interface UiMessageModel {
+  balloon: UiBalloonModel;
+  name: string;
+  lines: string[];
+  more: UiRect | null;
+  band: UiRect[];
+  place: { quads: UiPlaceQuadModel[]; areaName: string; placeName: string; };
+}
+
+/** One name chooser row of the name-entry page (M-8). */
+export interface UiFullPageChooserModel {
+  name: string;
+  focus: boolean;
+}
+
+/** One name slot of the name-entry page (M-8). */
+export interface UiFullPageSlotModel {
+  letter: string;
+  focus: boolean;
+}
+
+/** One keyboard cell of the name-entry page (M-8). */
+export interface UiFullPageKeyModel {
+  glyph: string;
+  focus: boolean;
+}
+
+/** One memory-card slot of the memory-card page (M-8). */
+export interface UiFullPageMcSlotModel {
+  text: string;
+  selected: boolean;
+}
+
+/** M-8 Full-page model (name entry, memory card, registration, map page, language, END). The page-specific groups are optional. */
+export interface UiFullPageModel {
+  title: string;
+  portraitFrame: UiRect | null;
+  chooser?: UiFullPageChooserModel[] | undefined;
+  slots?: UiFullPageSlotModel[] | undefined;
+  keyboard?: UiFullPageKeyModel[] | undefined;
+  memoryCard?: { title: string; slots: UiFullPageMcSlotModel[]; info: string; } | undefined;
+  map?: { placeName: string; } | undefined;
+  language?: { header: string; column: string; logo: UiRect | null; cursor: number; } | undefined;
+  net?: { window: string; message: string; } | undefined;
+  end?: { text: string[]; logo: UiRect | null; } | undefined;
+}
+
+/** One tab of a book's header (M-9); `active` is the game's dim colour row. */
+export interface UiBookTabModel {
+  label: string;
+  active: boolean;
+}
+
+/** One panel of a book (M-9): its rows, head lines and the game cursor. */
+export interface UiBookPanelModel {
+  rows: string[];
+  headLines: string[];
+  focus: boolean;
+}
+
+/** M-9 Book model (OPTIONS, GLOSSARY, world map, FLY, QUESTS). */
+export interface UiBookModel {
+  header: { title: string; tabs: UiBookTabModel[]; l1: string; r1: string; };
+  panels: UiBookPanelModel[];
+  bars: { ratio: number; }[];
+  footer: { lines: string[]; };
+}
+
+/** M-10 Battle model (HUD, command wheel, lists, pop). `battleData` is the owner-handed read-only data (SQ-4). */
+export interface UiBattleModel {
+  battleData: UiBattleData;
+  foes: UiBattleFoe[];
+  enemyBars: UiRect[];
+  focus: UiRect[];
 }

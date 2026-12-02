@@ -28,8 +28,15 @@ test("T1 screens are scripted: home, items, folders, demo, help, inn, lab, count
     assert.deepEqual(stepsFor("folders").filter((s) => s[0] === "press"), [["press", "ArrowDown", 5], ["press", "Enter", 1]], "home(5): down five times, Enter");
 });
 
-test("a row with no script has none, and parents run first", () => {
-    assert.equal(stepsFor("gymResult"), null, "gymResult is not scripted");
+test("both formerly unscripted ids are scripted now, a row with no script has none, and parents run first", () => {
+    for (const id of ["gymResult", "battleWon"]) assert.ok(stepsFor(id), `${id} has a key script`);
+    const table = [
+        { id: "a", task: "T1", steps: [["wait", 1]] },
+        { id: "b", task: "T1", parent: "a", steps: null },
+        { id: "c", task: "T1", parent: "b", steps: [["wait", 1]] },
+    ];
+    assert.equal(stepsFor("b", table), null, "b is not scripted");
+    assert.equal(stepsFor("c", table), null, "a child of an unscripted row has none");
     assert.deepEqual(stepsFor("deckRename").slice(0, stepsFor("deckActions").length), stepsFor("deckActions"), "deckRename runs deckActions first");
     assert.deepEqual(stepsFor("deckRename").slice(-2), [["press", "ArrowDown", 1], ["press", "Enter", 1]]);
     assert.deepEqual(stepsFor("sellList").slice(0, stepsFor("sellCat").length), stepsFor("sellCat"), "sellList runs its parent sellCat first");
@@ -37,6 +44,18 @@ test("a row with no script has none, and parents run first", () => {
     assert.deepEqual(bag.slice(0, 2), stepsFor("items").slice(0, 2));
     assert.deepEqual(bag.slice(-1)[0], ["press", "Enter", 1]);
     assert.deepEqual(needsFor("album"), ["items"]);
+});
+
+test("the open names have rows, and the pixel rows are assetmode, field, title and cardduel", () => {
+    for (const id of ["savequad", "status", "cardalbum"]) {
+        const row = LAB_SCREENS.find((r) => r.id === id);
+        assert.ok(row, `${id} has a row`);
+        assert.notEqual(row.task, "pixel", `${id} is not pixel`);
+        assert.ok(stepsFor(id), `${id} has a key script`);
+    }
+    assert.equal(LAB_SCREENS.find((r) => r.id === "cardduel").task, "pixel");
+    // assetmode ("Choose Visual Style") is the first-launch DOM chooser in web/assets.js, not a ui-c screen: it cannot show the HD Remaster look because it is what picks it.
+    assert.deepEqual(LAB_SCREENS.filter((r) => r.task === "pixel").map((r) => r.id), ["assetmode", "field", "title", "cardduel"]);
 });
 
 test("the view is a button, not a URL flag, and the pixel pane switches look C off through the dev hook", () => {

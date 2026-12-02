@@ -1,76 +1,31 @@
-// web/ui-c/message.js -- look C kit, task T6: the message windows (C6 balloon + system band, C6b place card, C9 9 message band).
-// Pure: the scope's parts + runs (and, where the game draws no clip, a small scene the owner hands over) in, descriptors out. Every
-// position is the game's own: the balloon from its left / right pieces, the tail from the tail clip the game picked for the quadrant,
-// the band from its two halves (their wipe is the draw matrix), the text from the game's widgets with the game's own reveal (typewriter),
-// the more arrow where the game draws its marker, the place card bars from the card's own quads. Only colours and shapes are ours.
-import { applyRel } from "./geometry.js";
-import { N, ID, MSG, textPart, plate, rule, tabPlate, moreArrow, messageBand, bandLine, balloonPart } from "./base.js";
-import { clipRect, restOfRuns } from "./generic.js";
+// web/ui-c/message.ts -- look C kit render of M-7 (the message windows: C6 balloon + system band, C6b place card, C9 9 help band).
+// The reader (read-message.ts) hands the model; this module places the shared kit parts. Pure: the scope's parts + runs (and, where the
+// game draws no clip, a small scene the owner hands over) in, descriptors out. Every position is the game's own: the balloon from its
+// left / right pieces, the tail from the tail clip the game picked for the quadrant, the band from its two halves (their wipe is the draw
+// matrix), the text from the game's widgets with the game's own reveal (typewriter), the place card bars from the card's own quads. Only
+// colours and shapes are ours.
+import { N, ID, MSG, textPart, plate, rule, tabPlate, typeWord, moreArrow, messageBand, bandLine, balloonPart } from "./base.js";
+import { restOfRuns } from "./generic.js";
 import { isCursorToken } from "./icons.js";
-import type { PlaceCardScene, TalkOpts } from "./types.js";
+import { bandRects, moreBox, readBandWindow, readMessage, readPlaceCard } from "./read-message.js";
+import type { PlaceCardQuad, PlaceCardScene, TalkOpts } from "./types.js";
 
-import type { UiRect, PlaceCardQuad } from "./types.js";
-import type { UiBalloonTail, UiClaimedPart, UiMatrix, UiPart, UiRun, UiScreenContext } from './types.js';
-
-/** The four tail clips (one per balloon quadrant): which edge of the body they hang from and on which side their tip lies. */
-export const TAILS: Readonly<Record<number, Readonly<{ side: string; tip: string; }>>> = Object.freeze({
-    3: Object.freeze({ side: "bottom", tip: "left" }), 4: Object.freeze({ side: "bottom", tip: "right" }),
-    5: Object.freeze({ side: "top", tip: "left" }), 6: Object.freeze({ side: "top", tip: "right" }),
-});
-
-/**
- * The C tail for tail clip `id` drawn at native rect `r`: the tip where the clip's tip is (3 px in from its tip side, on its far edge), the
- * base along the body edge over the clip's wide part, widened MSG.tailWiden each side (C6 draws a fuller tail than the 10 px pixel one).
- */
-export function tailGeometry(id: number, r: UiRect, body: UiRect): UiBalloonTail | null {
-    const d = TAILS[id];
-    if (!d || !body || !r) return null;
-    const left = d.tip === "left";
-    const tip: [number, number] = [left ? r.x + 3 : r.x + r.w - 3, d.side === "bottom" ? r.y + r.h : r.y];
-    const b0 = (left ? r.x + r.w * 0.3 : r.x) - MSG.tailWiden, b1 = (left ? r.x + r.w : r.x + r.w * 0.65) + MSG.tailWiden;
-    return { side: d.side, b0, b1, tip };
-}
-
-/** The native box of a "more" marker: the claim's `box` inside the clip (the arrow head of cmfont 7), else the clip itself. */
-export const moreBox = (p: UiClaimedPart) => (p.box ? applyRel({ x: p.x + p.box[0], y: p.y + p.box[1], w: p.box[2], h: p.box[3] }, p.rel ?? ID) : clipRect(p));
-
-/** The band halves (cmfont 8 / 9) through their wipe matrices; halves that touch or overlap become one band. */
-export function bandRects(parts: UiClaimedPart[]) {
-    const list = parts.filter((p: { part: string; }) => p.part === "msgBand").map((p) => ({ r: clipRect(p), rel: p.rel ?? ID })).filter((b: { r: { w: number; h: number; }; }) => b.r.w > 0 && b.r.h > 0).sort((a: { r: { x: number; }; }, b: { r: { x: number; }; }) => a.r.x - b.r.x);
-    const out: { r: UiRect; rel: UiMatrix; }[] = [];
-    for (const b of list) {
-        const last = out[out.length - 1];
-        if (last && Math.abs(last.r.y - b.r.y) < 1 && b.r.x <= last.r.x + last.r.w + 0.5) {
-            const x1 = Math.max(last.r.x + last.r.w, b.r.x + b.r.w);
-            last.r = { ...last.r, w: x1 - last.r.x, h: Math.max(last.r.h, b.r.h) };
-        } else out.push({ r: { ...b.r }, rel: { a: 1, d: b.rel.d ?? 1, e: 0, f: 0 } });
-    }
-    return out;
-}
-
-const centreIn = (r: UiRun, rc: UiRect) => r.y + 4.5 >= rc.y && r.y + 4.5 < rc.y + rc.h;
-
-/** The balloon body from its two pieces (cmfont 0 / 2): their union less the 2 px drop line on the right and the bottom. */
-export function balloonBody(parts: UiClaimedPart[]) {
-    const caps = parts.filter((p: { part: string; }) => p.part === "balloonCap").map(clipRect);
-    if (!caps.length) return null;
-    const x0 = Math.min(...caps.map((c) => c.x)), x1 = Math.max(...caps.map((c) => c.x + c.w));
-    const y0 = Math.min(...caps.map((c) => c.y)), y1 = Math.max(...caps.map((c) => c.y + c.h));
-    return { x: x0, y: y0, w: Math.max(8, x1 - x0 - 2), h: Math.max(8, y1 - y0 - 2) };
-}
+import type { UiClaimedPart, UiMatrix, UiPart, UiRun, UiScreenContext } from "./types.js";
 
 /** The name tab over the balloon's top edge (left end; at the right end when a top tail would sit under it). */
-export function nameTab(body: UiRect, tail: UiBalloonTail | null, nameW: number) {
+function tabRect(body: { x: number; y: number; w: number; }, tail: { side: string; b0: number; b1: number; tip: [number, number]; } | null, nameW: number) {
     const w = Math.max(MSG.tabMinW, nameW * 1.15 + 18);
     let x = body.x + MSG.tabIn;
     if (tail?.side === "top" && Math.min(tail.b0, tail.tip[0]) < x + w + 4 && Math.max(tail.b1, tail.tip[0]) > x - 4) x = body.x + body.w - w - MSG.tabIn;
     return { x, y: body.y - MSG.tabUp, w, h: MSG.tabH14 };
 }
 
-function pushName(key: string, text: string, tab: UiRect, rel: UiMatrix | undefined, out: UiPart[]) {
-    out.push(tabPlate(`${key}.tab`, tab, rel, { edge: "var(--c-bln-tab)", part: "nameTab" }));
-    const w = tab.w - MSG.nameIn - 8;
-    out.push(textPart(`${key}.name`, "label", text, { x: tab.x + MSG.nameIn, y: tab.y + (tab.h - N(MSG.nameLineDp)) / 2, w, h: N(MSG.nameLineDp) },
+/** The C6 name tab: its plate, the glowing sky tick at its left end, then the name. */
+function renderNameTab(key: string, text: string, tab: { x: number; y: number; w: number; h: number; }, rel: UiMatrix | undefined, out: UiPart[]) {
+    out.push(tabPlate(`${key}.tab`, tab, rel, { edge: "var(--c-live)", part: "nameTab" }));
+    out.push(rule(`${key}.tick`, { x: tab.x + N(4), y: tab.y + (tab.h - N(16)) / 2, w: N(6), h: N(16) }, "var(--c-live)", rel ?? ID, "over", "nameTick"));
+    const x = tab.x + N(14), w = Math.max(8, tab.w - N(14) - N(4));
+    out.push(textPart(`${key}.name`, "label", text, { x, y: tab.y + (tab.h - N(MSG.nameLineDp)) / 2, w, h: N(MSG.nameLineDp) },
         MSG.nameDp, MSG.nameLineDp, { rel, color: "var(--c-bln-name)", maxDp: Math.round(w * 3) }));
 }
 
@@ -79,43 +34,37 @@ function pushName(key: string, text: string, tab: UiRect, rel: UiMatrix | undefi
  * web/textbox.js). `opt` = { lines: the opening animation's outline lines [{ points }], body: a balloon rect when there are no piece clips,
  * name: the speaker's name when it is not a kind 2 run (null = none) }.
  */
-export function composeTalk({ parts, runs }: UiScreenContext, opt: TalkOpts = {}): UiPart[] {
-    const out: UiPart[] = [], used = new Set<{ text: string; w?: number | undefined; }>();
+export function composeTalk(sc: UiScreenContext, opt: TalkOpts = {}): UiPart[] {
+    const out: UiPart[] = [];
     // the opening: the game grows outline boxes from the speaker to the balloon (raw line primitives) -- drawn as 1 native C edge lines
     (opt.lines ?? []).forEach((l, i) => {
-        const [x0, y0, x1, y1] = l.points;
-        out.push(rule(`open${i}`, { x: Math.min(x0!, x1!), y: Math.min(y0!, y1!), w: Math.abs(x1! - x0!) + 1, h: Math.abs(y1! - y0!) + 1 }, "var(--c-bln-edge)", ID, "under", "openLine"));
+        const x0 = l.points[0], y0 = l.points[1], x1 = l.points[2], y1 = l.points[3];
+        if (x0 === undefined || y0 === undefined || x1 === undefined || y1 === undefined) return;
+        out.push(rule(`open${i}`, { x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0) + 1, h: Math.abs(y1 - y0) + 1 }, "var(--c-bln-edge)", ID, "under", "openLine"));
     });
-    const body = opt.body ?? balloonBody(parts);
-    const capRel = parts.find((p: { part: string; }) => p.part === "balloonCap")?.rel ?? ID;
+    const read = readMessage(sc, { body: opt.body, tail: opt.tail, name: opt.name });
+    const body = read.body;
     if (body) {
-        const tp = parts.find((p: { part: string; }) => p.part === "balloonTail");
-        // ETS item 9: a claimed balloon-tail clip always carries its clip id
-        const tail = opt.tail ?? (tp ? tailGeometry(tp.base!, clipRect(tp), body) : null);
-        out.push(balloonPart("bln", body, tail, capRel));
-        const nameRun = opt.name !== undefined ? (opt.name ? { text: opt.name, w: opt.name.length * 6 } : null) : runs.find((r) => r.kind === 2) ?? null;
-        if (nameRun) used.add(nameRun);
-        if (nameRun?.text) pushName("bln", nameRun.text, nameTab(body, tail, nameRun.w ?? nameRun.text.length * 6), capRel, out);
-        runs.filter((r) => !used.has(r) && r.kind !== 2 && centreIn(r, body)).sort((a: { y: number; x: number; }, b: { y: number; x: number; }) => a.y - b.y || a.x - b.x).forEach((r, k) => {
-            used.add(r);
+        out.push(balloonPart("bln", body, read.tail, read.capRel));
+        if (read.name?.text) renderNameTab("bln", read.name.text, tabRect(body, read.tail, read.name.w), read.capRel, out);
+        read.lines.forEach((r, k) => {
             if (isCursorToken(r.text)) return;
             const x = r.x + MSG.textIn, w = Math.max(8, body.x + body.w - x - 4);
             out.push(textPart(`bln.l${k}`, "body", r.text, { x, y: r.y + 4.5 - N(MSG.textLineDp) / 2, w, h: N(MSG.textLineDp) }, MSG.textDp, MSG.textLineDp,
-                { rel: capRel, color: "var(--c-bln-ink)", maxDp: Math.round(w * 3) }));
+                { rel: read.capRel, color: "var(--c-bln-ink)", maxDp: Math.round(w * 3) }));
         });
     }
-    const bands = body ? [] : bandRects(parts);
-    bands.forEach((b, i) => {
-        messageBand(`band${i}`, b.r, b.rel, out);
-        const right = Math.min(320, b.r.x + b.r.w) - 4;
-        runs.filter((r) => !used.has(r) && centreIn(r, b.r)).sort((a: { y: number; x: number; }, c: { y: number; x: number; }) => a.y - c.y || a.x - c.x).forEach((r, k) => {
-            used.add(r);
+    read.bands.forEach((b, i) => {
+        messageBand(`band${i}`, b.rect, b.rel, out);
+        const right = Math.min(320, b.rect.x + b.rect.w) - 4;
+        b.lines.forEach((r, k) => {
             if (!isCursorToken(r.text)) out.push(bandLine(`band${i}.l${k}`, r, right, ID));
         });
     });
-    if (!body && bands.length && opt.name) pushName("band", opt.name, { x: 6, y: bands[0]!.r.y - MSG.tabH14 + MSG.tabUp, w: Math.max(MSG.tabMinW, opt.name.length * 6 * 1.15 + 18), h: MSG.tabH14 }, ID, out);
-    parts.forEach((p, i) => { if (p.part === "more") out.push(moreArrow(`more${i}`, moreBox(p), p.rel ?? ID, body ? "var(--c-bln-more)" : "var(--c-orange)")); });
-    restOfRuns(runs, used, ID, out, "msg");
+    const firstBand = read.bands[0];
+    if (read.bandName && firstBand) renderNameTab("band", read.bandName.text, { x: 6, y: firstBand.rect.y - MSG.tabH14 + MSG.tabUp, w: Math.max(MSG.tabMinW, read.bandName.text.length * 6 * 1.15 + 18), h: MSG.tabH14 }, ID, out);
+    read.more.forEach((p: UiClaimedPart, i: number) => { out.push(moreArrow(`more${i}`, moreBox(p), p.rel ?? ID, "var(--c-focus)")); });
+    restOfRuns(sc.runs, new Set<unknown>(read.usedRuns), ID, out, "msg");
     return out;
 }
 
@@ -123,13 +72,13 @@ export function composeTalk({ parts, runs }: UiScreenContext, opt: TalkOpts = {}
  * Text in a window that is a message, not a question (the help counter's topic page draws its text in the Yes / No window's frame, no
  * cursor): the C message band on the window's rect, its lines in band text.
  */
-export function composeBandWindow(p: UiClaimedPart, i: number, runs: UiRun[], used: Set<unknown>, out: UiPart[]) {
-    const r = clipRect(p), rel = p.rel ?? ID;
-    messageBand(`mw${i}`, r, rel, out);
-    const right = Math.min(320, r.x + r.w) - 4;
-    runs.filter((m) => !used.has(m) && centreIn(m, r) && m.x >= r.x - 1).sort((a: { y: number; x: number; }, b: { y: number; x: number; }) => a.y - b.y || a.x - b.x).forEach((m, k) => {
+export function renderBandWindow(p: UiClaimedPart, i: number, runs: UiRun[], used: Set<unknown>, out: UiPart[]) {
+    const read = readBandWindow(p, runs);
+    messageBand(`mw${i}`, read.rect, read.rel, out);
+    const right = Math.min(320, read.rect.x + read.rect.w) - 4;
+    read.lines.filter((m) => !used.has(m)).forEach((m, k) => {
         used.add(m);
-        if (!isCursorToken(m.text)) out.push(bandLine(`mw${i}.l${k}`, m, right, rel));
+        if (!isCursorToken(m.text)) out.push(bandLine(`mw${i}.l${k}`, m, right, read.rel));
     });
 }
 
@@ -157,11 +106,13 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
  * drop shadow, a navy plate (the area plate) chamfered, the 1-2 px lines thickened to 8 dp about their centre (4 dp inside a bar
  * narrower than 10 native, as C6b draws the line in the left blue bar; always kept inside the bar they sit in), the orange tab where the left blue bar crosses the band (C6b).
  */
-export function placeCardBars(quads: PlaceCardQuad[], out: UiPart[] = []) {
+export function renderPlaceCardBars(quads: PlaceCardQuad[], out: UiPart[] = []) {
     const qs = quads.filter((q: { w: number; h: number; }) => q.w > 0 && q.h > 0).map((q) => ({ x: q.x, y: q.y, w: q.w, h: q.h, c: q.colour ?? q.color ?? [0, 0, 0] }));
     qs.forEach((q, i) => {
         let r = { x: q.x, y: q.y, w: q.w, h: q.h };
+        let thin = false;
         if (Math.min(q.w, q.h) <= PLACE.thin) {
+            thin = true;
             const vertical = q.h > q.w;
             const box = qs.find((o: { x: number; y: number; w: number; h: number; }) => o !== q && o.x <= q.x && o.y <= q.y && o.x + o.w >= q.x + q.w && o.y + o.h >= q.y + q.h && (vertical ? o.w > q.w : o.h > q.h));
             if (vertical) {
@@ -177,34 +128,35 @@ export function placeCardBars(quads: PlaceCardQuad[], out: UiPart[] = []) {
         const col = pcColour(q.c);
         if (isNavy(q) && q.h >= 10 && q.w >= 300) out.push(plate(`pc.q${i}`, "pcBand", r, ID, { shape: "rect", edge: col, body: null, shadow: 6 }));
         else if (isNavy(q) && q.h >= 10 && q.w >= 10) out.push(plate(`pc.q${i}`, "pcPlate", r, ID, { shape: "ch", edge: col, body: null, shadow: 0 }));
-        else out.push(rule(`pc.q${i}`, r, col, ID, "under", "pcBar"));
+        else out.push(rule(`pc.q${i}`, r, thin ? "var(--c-live)" : col, ID, "under", "pcBar"));
     });
     const band = qs.find((q) => isNavy(q) && q.h >= 10 && q.w >= 300);
     const bar = band && qs.find((q) => isBlue(q) && q.h >= 100 && q.w >= 4 && q.y <= band.y && q.y + q.h >= band.y + band.h);
     if (band && bar) {
         const stripe = qs.filter((q) => isBlue(q) && q.w >= 300 && q.y > band.y && q.y < band.y + band.h).sort((a: { y: number; }, b: { y: number; }) => a.y - b.y)[0];
         const h = Math.min(PLACE.tabH, (stripe ? stripe.y : band.y + band.h) - band.y);
-        if (h > 0) out.push(rule("pc.tab", { x: bar.x + bar.w / 2 - PLACE.tabW / 2, y: band.y, w: PLACE.tabW, h }, "var(--c-orange)", ID, "under", "pcTab"));
+        if (h > 0) out.push(rule("pc.tab", { x: bar.x + bar.w / 2 - PLACE.tabW / 2, y: band.y, w: PLACE.tabW, h }, "var(--c-focus)", ID, "under", "pcTab"));
     }
     return out;
 }
 
 /**
  * The place card (C6b): `scene` = { quads: [{ x, y, w, h, colour }], names?: [{ text, x, y }] }. The two names are the game's typed runs
- * (the translated card's widgets) or the names the plain-string card hands over; the upper one is the area (Russo 32 / 44), the lower
- * the place (Russo 44 / 58). The slit is the scope's clip (index.js), not a part.
+ * (the translated card's widgets) or the names the plain-string card hands over; the upper one is the area (Oxanium 32 / 44), the lower
+ * the place (Oxanium 44 / 58). The slit is the scope's clip (index.js), not a part.
  */
 export function composePlaceCard({ runs }: { runs: UiRun[] }, scene: PlaceCardScene = {}) {
-    const out = placeCardBars(scene.quads ?? []);
-    const plates = (scene.quads ?? []).filter((q) => q.w > 0 && q.h >= 10 && q.w < 300);
-    const names = (scene.names ?? runs ?? []).filter((n) => n.text && !isCursorToken(n.text));
-    names.forEach((n: { y: number; x: number; text: string; }, k) => {
+    const read = readPlaceCard({ runs }, scene);
+    const out = renderPlaceCardBars(read.quads);
+    read.names.forEach((n, k) => {
         const area = n.y < PLACE.areaMaxY;
         const size = area ? PLACE.areaDp : PLACE.placeDp, line = area ? PLACE.areaLineDp : PLACE.placeLineDp;
-        const host = area ? plates.find((q) => n.x >= q.x && n.x < q.x + q.w && n.y + 4.5 >= q.y && n.y + 4.5 < q.y + q.h) : null;
+        const host = area ? read.plates.find((q) => n.x >= q.x && n.x < q.x + q.w && n.y + 4.5 >= q.y && n.y + 4.5 < q.y + q.h) : null;
         const w = Math.max(8, (host ? host.x + host.w : 320) - n.x - 3);
-        out.push(textPart(`pc.${area ? "area" : "place"}${k}`, "label", n.text, { x: n.x, y: n.y + 4.5 - N(line) / 2, w, h: N(line) }, size, line,
+        if (area) out.push(textPart(`pc.area${k}`, "label", n.text, { x: n.x, y: n.y + 4.5 - N(line) / 2, w, h: N(line) }, size, line,
             { color: "var(--c-ink)", maxDp: Math.round(w * 3) }));
+        // C6b: the place name is Oxanium 800 italic, inked (outline typeWord), centred on the game's own line
+        else out.push(typeWord(`pc.place${k}`, n.text, { x: n.x, y: n.y + 4.5 - size / 2, w, h: size }, ID, size, "var(--c-ink)", false, true));
     });
     return out;
 }

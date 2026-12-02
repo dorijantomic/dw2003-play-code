@@ -1,9 +1,39 @@
-@font-face { font-family: "Russo One"; font-weight: 400; font-display: block; src: url("fonts/RussoOne-Regular.woff2") format("woff2"); }
-@font-face { font-family: "Chakra Petch"; font-weight: 500; font-display: block; src: url("fonts/ChakraPetch-Medium.woff2") format("woff2"); }
-@font-face { font-family: "Chakra Petch"; font-weight: 600; font-display: block; src: url("fonts/ChakraPetch-SemiBold.woff2") format("woff2"); }
-@font-face { font-family: "Chakra Petch"; font-weight: 700; font-display: block; src: url("fonts/ChakraPetch-Bold.woff2") format("woff2"); }
+@font-face { font-family: "Barlow Semi Condensed"; font-weight: 600; font-style: normal; font-display: block; src: url("fonts/BarlowSemiCondensed-SemiBold.woff2") format("woff2"); }
+@font-face { font-family: "Barlow Semi Condensed"; font-weight: 700; font-style: normal; font-display: block; src: url("fonts/BarlowSemiCondensed-Bold.woff2") format("woff2"); }
+@font-face { font-family: "Barlow Semi Condensed"; font-weight: 800; font-style: normal; font-display: block; src: url("fonts/BarlowSemiCondensed-ExtraBold.woff2") format("woff2"); }
+@font-face { font-family: "Barlow Semi Condensed"; font-weight: 700; font-style: italic; font-display: block; src: url("fonts/BarlowSemiCondensed-BoldItalic.woff2") format("woff2"); }
+@font-face { font-family: "Barlow Semi Condensed"; font-weight: 800; font-style: italic; font-display: block; src: url("fonts/BarlowSemiCondensed-ExtraBoldItalic.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-weight: 500; font-style: normal; font-display: block; src: url("fonts/IBMPlexSans-Medium.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-weight: 600; font-style: normal; font-display: block; src: url("fonts/IBMPlexSans-SemiBold.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-weight: 700; font-style: normal; font-display: block; src: url("fonts/IBMPlexSans-Bold.woff2") format("woff2"); }
 
-#ui-c-root .uic-L, #ui-c-root .uic-N, #ui-c-root .uic-B { position: absolute; white-space: nowrap; margin: 0; padding: 0; }
-#ui-c-root .uic-L { font-family: var(--f-label); color: var(--c-ink); }
-#ui-c-root .uic-N { font-family: var(--f-text); font-weight: 700; color: var(--c-num); font-variant-numeric: tabular-nums; }
+/* Concept B editorial text roles: razor-clean, stroke-free typography on luminous white plates and airy cyberspace.
+   Scene-overlaid text (battle dial / pop) adds its own outline where needed. */
+#ui-c-root .uic-L, #ui-c-root .uic-N, #ui-c-root .uic-B {
+    position: absolute; white-space: nowrap; margin: 0; padding: 0;
+    -webkit-text-stroke: 0; text-shadow: none;
+}
+/* label: bold condensed geometric headings, commands, tabs, keycaps */
+#ui-c-root .uic-L { font-family: var(--f-label); font-weight: 700; color: var(--c-ink); }
+/* number: crisp bold condensed tabular numerals for HP/MP/LV/BIT/stats */
+#ui-c-root .uic-N { font-family: var(--f-num); font-weight: 700; color: var(--c-num); font-variant-numeric: tabular-nums; }
+/* body: clean high-legibility IBM Plex Sans for names, item text, dialogue */
 #ui-c-root .uic-B { font-family: var(--f-text); font-weight: 600; color: var(--c-body-text); }
+
+/* a run that sits on a plate (kept for backwards compatibility) */
+#ui-c-root .uic-plain { -webkit-text-stroke: 0; text-shadow: none; }
+
+/* text sitting on a solid Digimon Safety Orange focus plate: rebind accent tokens to crisp pure white */
+#ui-c-root .uic-on-focus {
+    --c-gold: var(--c-focus-ink);
+    --c-focus: var(--c-focus-ink);
+    --c-focus-edge: var(--c-focus-ink);
+    --c-ink: var(--c-focus-ink);
+    --c-body-text: var(--c-focus-ink);
+    --c-num: var(--c-focus-ink);
+    --c-num-gold: var(--c-focus-ink);
+    --c-lv: var(--c-focus-ink);
+    --c-mp: var(--c-focus-ink);
+    --c-dim-label: rgba(255, 255, 255, .86);
+    color: var(--c-focus-ink);
+}
